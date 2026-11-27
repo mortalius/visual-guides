@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 11. Блочный и файловый доступ — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="11-block-file-access">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 11 · ~15 мин</p>
+          <h1>Блочный и файловый доступ</h1>
+          <p class="meta">Предыдущая: <a href="10-dual-controllers.html">глава 10</a> · Следующая: <a href="12-access-protocols.html">глава 12</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, что такое блок и номер блока и почему накопитель для хоста — это ряд пронумерованных блоков;</li>
+              <li>объяснить, что делает файловая система и где она работает при блочном и при файловом доступе;</li>
+              <li>различить том, LUN и ресурс и расшифровать просьбу на созвоне «создать LUN» или «выделить ресурс»;</li>
+              <li>сказать, что СХД знает о данных хоста в блочном режиме и чего не знает;</li>
+              <li>объяснить, почему базе данных банка нужен блочный ресурс, почему TATLIN.AFA отдаёт только блочный доступ и чем от неё в этом отличается TATLIN.UNIFIED.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Десять глав курс разбирал то, что находится внутри шасси: процессоры, память, шины, накопители, питание и два контроллера. Сервер банка <code>db-proc-01</code> ничего из этого не видит. Он видит только ёмкость, которую ему выделила СХД, и от того, в каком виде она выделена, зависит, кто на самом деле распоряжается данными банка: сервер или СХД.</p>
+        <p>Видов два. СХД может отдать хосту «чистый накопитель», с которым хост поступает как с собственным накопителем, а может отдать готовые папки с файлами. На созвонах это называется блочным и файловым доступом, а выделенную ёмкость называют то томом, то LUN, то ресурсом. Глава объясняет, чем эти слова различаются и почему TATLIN.AFA умеет только первый вид доступа.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Хост — компьютер, который подключает к себе хранилище и читает и пишет на нём данные; накопитель — устройство, которое хранит данные без питания (<a href="01-storage-basics.html">глава 1</a>, подробно о видах накопителей — <a href="08-drives.html">глава 8</a>). В SAN хост получает выделенную ему ёмкость СХД так, будто это его собственный накопитель, а NAS отдаёт клиентам по сети готовые файлы и папки (<a href="01-storage-basics.html">глава 1</a>). TATLIN.AFA работает по модели SAN, и оба её контроллера обслуживают хосты симметрично, без закрепления данных за одним из них (<a href="10-dual-controllers.html">глава 10</a>).</p>
+        </div>
+
+        <h2>Накопитель как ряд пронумерованных ячеек</h2>
+        <p>С точки зрения компьютера накопитель устроен проще, чем кажется. Это длинный ряд ячеек одинакового размера, и каждая ячейка имеет номер: 0, 1, 2 и так далее до последней. Такая ячейка называется <strong>блоком</strong>: по определению словаря SNIA, это единица, в которой данные записываются на носитель и считываются с него. Записать или прочитать половину блока нельзя, накопитель всегда работает целыми блоками.</p>
+        <p>Размер блока фиксирован. SNIA приводит два типичных значения: 512 байт и 4 096 байт. На уровне накопителя блоку соответствует <em>сектор</em>, и эти два размера часто так и называют: «сектор 512 байт» и «сектор 4K». Номер блока называют LBA (logical block address, «логический адрес блока»): именно его хост указывает в каждой операции ввода-вывода, когда просит «прочитай блок 1 000 000» или «запиши вот эти данные в блок 42». SNIA отдельно оговаривает, что LBA — это взгляд хоста: внутри накопителя или СХД номер может пересчитываться в совсем другое физическое место, и хосту об этом знать не нужно.</p>
+        <p>Масштаб стоит прикинуть на требовании банка. Ёмкость 20 ТБ — это 20 × 10<sup>12</sup> байт. При блоках по 4 096 байт получается около 4,9 миллиарда блоков, при блоках по 512 байт — около 39 миллиардов. Для хоста весь этот объём выглядит одинаково: ряд номеров от нуля до последнего, и больше ничего. В этом ряду нет ни имён, ни папок, ни дат изменения.</p>
+
+        <h2>Файловая система: кто помнит, где лежит файл</h2>
+        <p>Программы работают не с номерами блоков, а с файлами: текстовый редактор открывает <code>отчёт.docx</code>, база данных пишет в свой файл журнала. Базой данных управляет отдельная программа — система управления базами данных (СУБД); на схемах курса она так и подписана. Между файлами и пронумерованными блоками стоит <strong>файловая система</strong> — программа, которая размечает адресное пространство накопителя так, чтобы приложения могли работать с файлами; так её определяет SNIA. Red Hat сравнивает её с библиотечным каталогом: каталог не хранит книги, он хранит карточки, по которым видно, на какой полке стоит нужная.</p>
+        <p>Механизм работает так. Часть блоков файловая система отводит под собственный каталог. В нём для каждого файла записаны имя, папка, размер, права доступа и список блоков, в которых лежит содержимое. Когда программа просит прочитать файл, файловая система находит его в каталоге, получает список номеров и отправляет накопителю обычные блочные запросы. Блоки одного файла не обязаны идти подряд: файл, который дописывали частями, может лежать в разных местах накопителя, и только каталог знает, как собрать его обратно.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:11-block-file-access-2 -->
+<svg viewBox="0 0 960 472" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="11-block-file-access-2-title 11-block-file-access-2-desc" id="d-11-block-file-access-2-root">
+      <title id="11-block-file-access-2-title">Накопитель как ряд блоков и каталог файловой системы</title>
+      <desc id="11-block-file-access-2-desc">Файловая система хоста хранит каталог, в котором каждому имени файла сопоставлен список номеров блоков; СХД при блочном доступе видит те же блоки только по номерам, без имён.</desc>
+      <defs>
+      <style>
+      #d-11-block-file-access-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-11-block-file-access-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-11-block-file-access-2-root .scroll { overflow-x: auto; }</style>
+        <pattern id="d-11-block-file-access-2-11-block-file-access-2-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="#2d3142" fill-opacity="0.10"/></pattern>
+        <marker id="d-11-block-file-access-2-11-block-file-access-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+      </defs>
+      <rect width="100%" height="100%" fill="#f5f5f5"/>
+      <rect width="100%" height="100%" fill="url(#d-11-block-file-access-2-11-block-file-access-2-dots)" opacity="0.55"/>
+      <rect x="24" y="56" width="912" height="208" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <rect x="36" y="60" width="284" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="178.0" y="69" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ВЗГЛЯД ХОСТА · ФАЙЛОВАЯ СИСТЕМА ЗНАЕТ ИМЕНА</text>
+      <rect x="24" y="284" width="912" height="116" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <rect x="36" y="288" width="300" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="186.0" y="297" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ВЗГЛЯД СХД ПРИ БЛОЧНОМ ДОСТУПЕ · ТОЛЬКО НОМЕРА</text>
+      <rect x="72" y="84" width="384" height="100" rx="6" fill="#f5f5f5"/>
+      <rect x="72" y="84" width="384" height="100" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="80" y="92" width="52" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="106" y="101" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CATALOG</text>
+      <text x="144" y="102" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif">Каталог файловой системы</text>
+      <rect x="88" y="119" width="14" height="10" rx="2" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <text x="112" y="128" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif">отчёт.docx</text>
+      <text x="248" y="128" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">→ LBA 2, 3, 4</text>
+      <rect x="88" y="137" width="14" height="10" rx="2" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <text x="112" y="146" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif">фото.jpg</text>
+      <text x="248" y="146" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">→ LBA 8, 9, 12</text>
+      <rect x="88" y="155" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="112" y="164" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif">свободно</text>
+      <text x="248" y="164" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">→ остальные блоки</text>
+      <text x="500" y="112" fill="#4f5d75" font-size="11.5" font-family="'Geist', sans-serif">Файл — это запись в каталоге: имя и список блоков.</text>
+      <text x="500" y="130" fill="#4f5d75" font-size="11.5" font-family="'Geist', sans-serif">Блоки одного файла не обязаны идти подряд.</text>
+      <text x="500" y="148" fill="#4f5d75" font-size="11.5" font-family="'Geist', sans-serif">Каждый блок — 512 или 4 096 байт.</text>
+      <rect x="72" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="96.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">0</text>
+      <rect x="124" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="148.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">1</text>
+      <rect x="176" y="204" width="48" height="36" rx="3" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <text x="200.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">2</text>
+      <rect x="228" y="204" width="48" height="36" rx="3" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <text x="252.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">3</text>
+      <rect x="280" y="204" width="48" height="36" rx="3" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <text x="304.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">4</text>
+      <rect x="332" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="356.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">5</text>
+      <rect x="384" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="408.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">6</text>
+      <rect x="436" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="460.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">7</text>
+      <rect x="488" y="204" width="48" height="36" rx="3" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <text x="512.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">8</text>
+      <rect x="540" y="204" width="48" height="36" rx="3" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <text x="564.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">9</text>
+      <rect x="592" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="616.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">10</text>
+      <rect x="644" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="668.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">11</text>
+      <rect x="696" y="204" width="48" height="36" rx="3" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <text x="720.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">12</text>
+      <rect x="748" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="772.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">13</text>
+      <rect x="800" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="824.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">14</text>
+      <rect x="852" y="204" width="48" height="36" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="876.0" y="226" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">15</text>
+      <text x="72" y="256" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.08em">НОМЕР БЛОКА (LBA) · ТОМ ИЗ 16 БЛОКОВ</text>
+      <rect x="72" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="96.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">0</text>
+      <rect x="124" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="148.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">1</text>
+      <rect x="176" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="200.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">2</text>
+      <rect x="228" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="252.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">3</text>
+      <rect x="280" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="304.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">4</text>
+      <rect x="332" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="356.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">5</text>
+      <rect x="384" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="408.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">6</text>
+      <rect x="436" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="460.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">7</text>
+      <rect x="488" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="512.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">8</text>
+      <rect x="540" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="564.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">9</text>
+      <rect x="592" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="616.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">10</text>
+      <rect x="644" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="668.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">11</text>
+      <rect x="696" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="720.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">12</text>
+      <rect x="748" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="772.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">13</text>
+      <rect x="800" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="824.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">14</text>
+      <rect x="852" y="320" width="48" height="36" rx="3" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="876.0" y="342" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">15</text>
+      <text x="72" y="380" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.08em">ТЕ ЖЕ БЛОКИ · ЗАПИСАТЬ В 3, ПРОЧИТАТЬ 9 — БЕЗ ИМЁН ФАЙЛОВ</text>
+      <line x1="24" y1="420" x2="936" y2="420" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <text x="24" y="438" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+      <rect x="24" y="450" width="14" height="10" rx="2" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <text x="44" y="458" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Блоки файла отчёт.docx</text>
+      <rect x="188" y="450" width="14" height="10" rx="2" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <text x="208" y="458" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Блоки файла фото.jpg</text>
+      <rect x="342" y="450" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="362" y="458" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Свободный блок (для хоста)</text>
+      <rect x="518" y="450" width="14" height="10" rx="2" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="538" y="458" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Блок, каким его видит СХД</text>
+
+    </svg>
+<!-- /DIAGRAM:11-block-file-access-2 -->
+          </div>
+          <figcaption>Каталог файловой системы связывает имя файла со списком номеров блоков; тот, у кого нет каталога, видит те же 16 блоков просто как ряд номеров.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,56,912,208"><strong>Взгляд хоста.</strong> Так том видит сервер, у которого есть файловая система: каталог придаёт блокам смысл. Сам каталог лежит в блоках того же тома, которые файловая система отвела под него.</li>
+            <li data-box="24,284,912,116"><strong>Взгляд СХД при блочном доступе.</strong> Хранилище получает только запросы вида «запиши в блок M» и «прочитай блоки с номера N». Какой это файл, какой таблицы базы, удалён он или нужен, ему неизвестно.</li>
+            <li data-box="70,82,388,104"><strong>Каталог файловой системы.</strong> Для каждого файла в нём записаны имя, папка, размер, права доступа и список блоков. Red Hat сравнивает его с библиотечным каталогом: книг он не хранит, только карточки, по которым видно, где стоит нужная.</li>
+            <li data-box="70,202,832,40"><strong>Том из 16 блоков.</strong> Для хоста накопитель — ряд ячеек одинакового размера с номерами от нуля; номер блока называется LBA. Читать и писать можно только целыми блоками.</li>
+            <li data-box="174,202,156,40"><strong>Блоки отчёт.docx: LBA 2, 3, 4.</strong> Когда программа открывает файл, файловая система находит его в каталоге, получает эти номера и отправляет накопителю обычные блочные запросы.</li>
+            <li data-box="486,202,104,40"><strong>Блоки фото.jpg: 8 и 9.</strong> Начало файла. Блоки одного файла не обязаны идти подряд: файл, который дописывали частями, может лежать в разных местах накопителя.</li>
+            <li data-box="694,202,52,40"><strong>Блок фото.jpg: 12.</strong> Продолжение того же файла через два чужих блока. Только каталог знает, что после блока 9 читать нужно блок 12.</li>
+            <li data-box="70,318,832,40"><strong>Те же 16 блоков в СХД.</strong> Каталог хранится в тех же блоках, и для СХД он ничем не отличается от остальных данных. Поэтому на вопрос, какие файлы занимают место, блочная СХД не ответит.</li>
+            <li data-box="226,318,52,40"><strong>Запись в блок 3.</strong> Для хоста это часть <code>отчёт.docx</code>, для СХД — просто блок 3. Запрос она выполнит, не зная, к какому файлу он относится.</li>
+            <li data-box="538,318,52,40"><strong>Чтение блока 9.</strong> Для хоста — кусок <code>фото.jpg</code>, для СХД — номер. Восстановить удалённый файл средствами блочной СХД нельзя: файлы есть только у файловой системы хоста.</li>
+          </ul>
+        </figure>
+        <p>Отсюда главный вопрос этой главы: где работает файловая система — на хосте или в хранилище? От ответа зависит, что передаётся по сети и кто знает о файлах. SNIA отмечает, что файловые системы обычно поставляются в составе операционной системы, поэтому у любого сервера своя файловая система есть изначально.</p>
+
+        <h2>Два способа отдать ёмкость хосту</h2>
+        <p>При <strong>блочном доступе</strong> хранилище отдаёт хосту ёмкость в виде ряда пронумерованных блоков, а файловую систему на ней ведёт сам хост. Хост получает «чистый накопитель» и обращается к нему по номерам блоков, ровно как к накопителю внутри собственного корпуса. Определение блочного хранения в словаре SNIA говорит это прямо: раскладку блоков по файлам выполняет файловая система хоста. Это и есть модель SAN из главы 1.</p>
+        <p>При <strong>файловом доступе</strong> файловую систему ведёт само хранилище, а хост обращается к нему по сети по именам файлов и папок. Хост не знает, в каких блоках лежит файл, и не может о них спросить: он просит «открой файл <code>/проекты/план.xlsx</code> и прочитай первые 64 КБ», а хранилище само смотрит в свой каталог и читает нужные блоки. Это модель NAS: по SNIA, NAS состоит из модуля, реализующего файловые сервисы, и накопителей, а файлы отдаёт клиентам через NFS и SMB.</p>
+        <p><strong>NFS</strong> (Network File System) — семейство стандартов IETF, по которым один компьютер обращается к файловой системе другого по сети. В версии NFSv4.0 (RFC 7530) файловая система сервера описана как дерево папок с файлами, а клиент в одном запросе может найти файл по имени, открыть его и прочитать данные. <strong>SMB</strong> (Server Message Block) — способ обмена файлами по сети, на котором построены общие папки Windows; по описанию Microsoft, через SMB приложение читает, создаёт и изменяет файлы на удалённом сервере. Обычно NFS подключают к серверам Linux, а SMB — к серверам и компьютерам Windows. В некоторых документах SMB называют CIFS (Common Internet File System); словарь SNIA приводит это имя как другое название SMB.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:11-block-file-access-1 -->
+<svg viewBox="0 0 960 528" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="11-block-file-access-1-title 11-block-file-access-1-desc" id="d-11-block-file-access-1-root">
+      <title id="11-block-file-access-1-title">Блочный и файловый доступ: где живёт файловая система</title>
+      <desc id="11-block-file-access-1-desc">При блочном доступе файловая система работает на хосте, а СХД получает номера блоков и отдаёт том; при файловом доступе файловую систему ведёт NAS, а хост по сети называет имена файлов.</desc>
+      <defs>
+      <style>
+      #d-11-block-file-access-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-11-block-file-access-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-11-block-file-access-1-root .scroll { overflow-x: auto; }</style>
+        <pattern id="d-11-block-file-access-1-11-block-file-access-1-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="#2d3142" fill-opacity="0.10"/></pattern>
+        <marker id="d-11-block-file-access-1-11-block-file-access-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+      </defs>
+      <rect width="100%" height="100%" fill="#f5f5f5"/>
+      <rect width="100%" height="100%" fill="url(#d-11-block-file-access-1-11-block-file-access-1-dots)" opacity="0.55"/>
+      <rect x="24" y="56" width="444" height="400" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <rect x="36" y="60" width="148" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="110.0" y="69" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">БЛОЧНЫЙ ДОСТУП · SAN</text>
+      <rect x="492" y="56" width="444" height="400" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <rect x="504" y="60" width="152" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="580.0" y="69" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ФАЙЛОВЫЙ ДОСТУП · NAS</text>
+      <line x1="24" y1="280" x2="936" y2="280" stroke="#4f5d75" stroke-width="0.8" stroke-dasharray="5,4"/>
+      <rect x="364" y="262" width="88" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="408" y="271" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">↑ НА ХОСТЕ</text>
+      <rect x="364" y="286" width="88" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="408" y="295" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">В СХД ↓</text>
+      <rect x="832" y="262" width="88" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="876" y="271" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">↑ НА ХОСТЕ</text>
+      <rect x="832" y="286" width="88" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="876" y="295" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">В NAS ↓</text>
+      <path d="M 196.0,148 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-11-block-file-access-1-11-block-file-access-1-arrow)"/>
+      <path d="M 196.0,244 V 312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-11-block-file-access-1-11-block-file-access-1-arrow)"/>
+      <path d="M 196.0,368 V 392" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-11-block-file-access-1-11-block-file-access-1-arrow)"/>
+      <path d="M 664.0,148 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-11-block-file-access-1-11-block-file-access-1-arrow)"/>
+      <path d="M 664.0,244 V 312" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-11-block-file-access-1-11-block-file-access-1-arrow)"/>
+      <path d="M 664.0,368 V 392" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-11-block-file-access-1-11-block-file-access-1-arrow)"/>
+      <rect x="204.0" y="162" width="44" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="226.0" y="171" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ФАЙЛЫ</text>
+      <rect x="204.0" y="290" width="84" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="246.0" y="299" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">НОМЕРА БЛОКОВ</text>
+      <rect x="672.0" y="162" width="44" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="694.0" y="171" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ФАЙЛЫ</text>
+      <rect x="672.0" y="290" width="80" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="712.0" y="299" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ИМЕНА ФАЙЛОВ</text>
+      <rect x="672.0" y="374" width="84" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="714.0" y="383" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">НОМЕРА БЛОКОВ</text>
+      <rect x="76" y="92" width="240" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="76" y="92" width="240" height="56" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="84" y="100" width="30" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="99.0" y="109" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+      <text x="196.0" y="124.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Приложение</text>
+      <text x="196.0" y="140.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">например, СУБД</text>
+      <rect x="76" y="188" width="240" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="76" y="188" width="240" height="56" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <rect x="84" y="196" width="22" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="95.0" y="205" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FS</text>
+      <text x="196.0" y="220.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Файловая система хоста</text>
+      <text x="196.0" y="236.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">имена → номера блоков</text>
+      <rect x="76" y="312" width="240" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="76" y="312" width="240" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="84" y="320" width="46" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="107.0" y="329" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VOLUME</text>
+      <text x="196.0" y="344.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Том (ресурс)</text>
+      <text x="196.0" y="360.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ряд пронумерованных блоков</text>
+      <rect x="544" y="92" width="240" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="544" y="92" width="240" height="56" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="552" y="100" width="30" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="567.0" y="109" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+      <text x="664.0" y="124.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Приложение</text>
+      <text x="664.0" y="140.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">например, редактор</text>
+      <rect x="544" y="188" width="240" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="544" y="188" width="240" height="56" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="552" y="196" width="46" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="575.0" y="205" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CLIENT</text>
+      <text x="664.0" y="220.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сетевая папка</text>
+      <text x="664.0" y="236.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">клиент NFS или SMB</text>
+      <rect x="544" y="312" width="240" height="56" rx="6" fill="#f5f5f5"/>
+      <rect x="544" y="312" width="240" height="56" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <rect x="552" y="320" width="22" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="563.0" y="329" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FS</text>
+      <text x="664.0" y="344.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Файловая система NAS</text>
+      <text x="664.0" y="360.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">имена → номера блоков</text>
+      <rect x="76" y="392" width="240" height="44" rx="6" fill="#f5f5f5"/>
+      <rect x="76" y="392" width="240" height="44" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="84" y="400" width="46" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="107" y="409" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DRIVES</text>
+      <text x="196.0" y="419" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+      <rect x="544" y="392" width="240" height="44" rx="6" fill="#f5f5f5"/>
+      <rect x="544" y="392" width="240" height="44" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="552" y="400" width="46" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="575" y="409" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DRIVES</text>
+      <text x="664.0" y="419" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+      <line x1="24" y1="476" x2="936" y2="476" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <text x="24" y="494" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+      <rect x="24" y="506" width="14" height="10" rx="2" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <text x="44" y="514" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Работает на хосте</text>
+      <rect x="164" y="506" width="14" height="10" rx="2" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="184" y="514" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Работает в хранилище</text>
+      <rect x="318" y="506" width="14" height="10" rx="2" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <text x="338" y="514" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Файловая система: где она живёт</text>
+      <line x1="530" y1="511" x2="558" y2="511" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-11-block-file-access-1-11-block-file-access-1-arrow)"/>
+      <text x="566" y="514" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Что передаётся на следующий уровень</text>
+
+    </svg>
+<!-- /DIAGRAM:11-block-file-access-1 -->
+          </div>
+          <figcaption>Слева блочный доступ: файловая система работает на хосте, и по сети идут номера блоков. Справа файловый доступ: файловую систему ведёт NAS, и по сети идут имена файлов.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,56,444,400"><strong>Блочный доступ, SAN.</strong> Хранилище отдаёт хосту «чистый накопитель», а раскладку блоков по файлам выполняет файловая система хоста. Так работает TATLIN.AFA: другого вида доступа у неё нет.</li>
+            <li data-box="492,56,444,400"><strong>Файловый доступ, NAS.</strong> Файловую систему ведёт хранилище и отдаёт клиентам по NFS или SMB общие папки, куда могут писать многие клиенты сразу. В линейке TATLIN это область TATLIN.UNIFIED.</li>
+            <li data-box="24,266,912,28"><strong>Граница «хост — хранилище».</strong> Стопка уровней в обеих колонках одна и та же, различается только место этой линии: при блочном доступе она проходит под файловой системой, при файловом — над ней. Стрелка, которая её пересекает, показывает, что идёт по сети.</li>
+            <li data-box="74,90,244,60"><strong>Приложение, например СУБД.</strong> Работает с файлами: база данных пишет в свой файл журнала. Между ней и накопителем стоит только файловая система её собственного сервера, которую администратор настраивает под базу.</li>
+            <li data-box="74,186,244,60"><strong>Файловая система хоста.</strong> Есть у любого сервера изначально, потому что поставляется в составе операционной системы. На полученном томе администратор сначала создаёт её («форматирует») и подключает к дереву папок сервера.</li>
+            <li data-box="182,248,112,62"><strong>По сети идут номера блоков.</strong> Запросы вида «запиши 8 КБ начиная с блока такого-то». Имён файлов в них нет, поэтому СХД не знает, что лежит на ресурсе.</li>
+            <li data-box="74,310,244,60"><strong>Том (ресурс).</strong> Для хоста неотличим от собственного накопителя: ёмкость и ряд блоков с номерами от нуля. Его же называют LUN, а в TATLIN — ресурсом; базе процессинга выделен один ресурс на 20 ТБ.</li>
+            <li data-box="74,390,244,48"><strong>Накопители СХД.</strong> Внутри СХД том собран из кусочков многих накопителей. Хост этого не видит: номер блока может пересчитываться в совсем другое физическое место.</li>
+            <li data-box="542,90,244,60"><strong>Приложение, например редактор.</strong> Обращается к файлу по имени: «открой файл /проекты/план.xlsx и прочитай первые 64 КБ». В каких блоках лежит файл, оно не знает и спросить не может.</li>
+            <li data-box="542,186,244,60"><strong>Сетевая папка.</strong> Клиент NFS или SMB на хосте; обычно NFS подключают к серверам Linux, а SMB — к серверам и компьютерам Windows. Своей файловой системы для этих данных у хоста нет.</li>
+            <li data-box="650,248,108,62"><strong>По сети идут имена файлов.</strong> В NFSv4.0 клиент в одном запросе может найти файл по имени, открыть его и прочитать данные. Хранилище само смотрит в свой каталог и читает нужные блоки.</li>
+            <li data-box="542,310,244,60"><strong>Файловая система NAS.</strong> Одна на всех клиентов, поэтому сама ведёт права доступа, совместный доступ и блокировки. Для базы данных это лишняя работа: поиск по имени, проверка прав и блокировок прибавляются к задержке каждой операции.</li>
+            <li data-box="650,368,110,24"><strong>Номера блоков внутри NAS.</strong> К накопителям и здесь идут обычные блочные запросы, но отправляет их файловая система хранилища, а не хоста.</li>
+          </ul>
+        </figure>
+        <p>Схема показывает, что разница сводится к положению одного слоя. Стопка уровней одна и та же: приложение, файловая система, блоки, накопители. При блочном доступе граница между хостом и хранилищем проходит под файловой системой, при файловом — над ней. От этого зависит, кто что знает о данных.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Кто что знает</th><th>Блочный доступ (SAN)</th><th>Файловый доступ (NAS)</th></tr></thead>
+            <tbody>
+              <tr><td>Что хост получает</td><td>«Чистый накопитель»: ряд пронумерованных блоков</td><td>Общую папку с файлами</td></tr>
+              <tr><td>Что идёт по сети</td><td>«Прочитай блоки с номера N», «запиши в блок M»</td><td>«Открой файл по имени», «прочитай из файла»</td></tr>
+              <tr><td>Где файловая система</td><td>На хосте</td><td>В хранилище</td></tr>
+              <tr><td>Что хранилище знает о файлах</td><td>Ничего: только номера блоков</td><td>Всё: имена, папки, права доступа</td></tr>
+              <tr><td>Сколько хостов пишут в одни и те же данные</td><td>Обычно один хост на ёмкость</td><td>Много клиентов в одну папку одновременно</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Последняя строка объясняет назначение файлового доступа. Раз файловая система одна и живёт в хранилище, она сама решает, кто сейчас пишет в файл, и раздаёт права: IBM перечисляет это как работу NAS — права доступа, совместный доступ к файлам, блокировки. Поэтому файловый доступ выбирают для общих папок отделов, домашних каталогов сотрудников, документов, с которыми работает много людей и программ сразу.</p>
+
+        <h2>Том, LUN и ресурс</h2>
+        <p>Ёмкость, которую хранилище выделяет хосту при блочном доступе, нужно как-то называть, и названий в обиходе три. <strong>Том</strong> (volume) — подготовленная к использованию область хранения, которую хост видит как отдельный накопитель; среди примеров тома SNIA называет и логическое устройство СХД, и обычную USB-флешку. Для хоста том неотличим от накопителя: у него есть ёмкость и ряд блоков с номерами от нуля. Внутри СХД том собран из кусочков многих накопителей, но этого хост не видит.</p>
+        <p><strong>LUN</strong> (Logical Unit Number, «номер логического устройства») — в строгом смысле номер, под которым том виден хосту за конкретным адресом СХД. Название пришло из стандартов подключения накопителей к серверам, где каждое устройство за одним адресом нумеруется. В разговорах номер давно перенесли на сам том, и словарь SNIA фиксирует оба значения: LUN — это и номер логического устройства, и синоним тома.</p>
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Когда на созвоне говорят «создай LUN на 20 терабайт», имеют в виду том, а не номер: номер у тома появится, когда его подключат к хосту. Различие всплывает там, где речь идёт именно о номере: в презентации TATLIN.AFA у одной из функций отдельно указано «с сохранением LUN ID» (слайд 30), то есть номер, под которым хост видит том, при этой операции не меняется.</p>
+        </div>
+        <p><strong>Ресурс</strong> — так в TATLIN называется том, выделенный хостам. Слово встречается во всех материалах YADRO: в даташите «без привязки ресурса к определенному контроллеру», в лимитах «максимальное количество ресурсов на систему», в презентации функции перечислены «на уровне ресурсов (LUN)» (слайд 39), то есть ресурс и LUN поставлены рядом как одно и то же. В отчёте о тестировании TATLIN.UNIFIED Gen2 компания Т1, которая испытывала эту систему, пишет «создание логического тома (ресурса)». Поскольку TATLIN.UNIFIED умеет и файловый доступ, там различают блочный ресурс (том) и файловый ресурс (общую папку); в TATLIN.AFA ресурсы только блочные.</p>
+        <p>Лимиты TATLIN.AFA на ресурсы даны в даташите (с. 3). Ресурсов на систему может быть до 2000, а максимальный размер одного блочного ресурса — 650 ТБ; с полками расширения S24N, которые планируются, — 1,9 ПБ. Для банка оба числа с большим запасом: базе процессинга нужен один ресурс на 20 ТБ, это около 3 % от предельного размера.</p>
+
+        <h2>Что хост делает с томом</h2>
+        <p>Получив блочный ресурс, сервер видит у себя новый накопитель нужной ёмкости, совершенно пустой. Прежде чем программы смогут с ним работать, администратор сервера создаёт на нём файловую систему (это называют «отформатировать») и подключает её к дереву папок сервера. С этого момента база данных кладёт туда свои файлы, а файловая система сервера решает, в какие блоки тома они лягут. В отчёте Т1 об испытаниях TATLIN.UNIFIED Gen2 этот шаг так и стоит в списке проверок: «создание файловой системы на презентованных логических томах (блочных ресурсах)».</p>
+        <p>Важное следствие: при блочном доступе СХД не знает, что лежит на ресурсе. Она видит запросы «запиши 8 КБ начиная с блока такого-то» и выполняет их, но какой это файл, какой таблицы базы, удалён он или нужен, ей неизвестно. Каталог, где записаны имена, хранится в тех же блоках, и для СХД он ничем не отличается от остальных данных.</p>
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Ожидать от блочной СХД ответов на «файловые» вопросы: какие файлы занимают место, кто последним менял документ, нельзя ли восстановить один удалённый файл средствами СХД. Блочная СХД оперирует только ресурсами и номерами блоков, а файлы есть только у файловой системы хоста. Такие вопросы адресуются администратору сервера или файловому хранилищу, где файловую систему ведёт оно само.</p>
+        </div>
+
+        <h2>Почему базе данных нужны блоки</h2>
+        <p>База данных — одна программа на одном сервере, которая сама знает, как раскладывать свои записи, и хочет управлять этим полностью: какого размера операции отправлять, в каком порядке, когда требовать подтверждения записи. Блочный доступ даёт ей ровно это: между базой и накопителем стоит только файловая система её собственного сервера, которую администратор настраивает под базу. Файловый доступ добавляет на пути каждой операции ещё одну файловую систему, чужую, в хранилище: она ищет файл по имени, проверяет права и блокировки, и это время прибавляется к задержке каждой операции. Для базы процессинга, где важна каждая доля миллисекунды, это лишняя работа: совместный доступ сотен пользователей к одной папке ей не нужен.</p>
+        <p>Отраслевые обзоры описывают выбор так же. Red Hat пишет, что блочное хранение хорошо подходит компаниям с большими объёмами транзакций и крупными базами данных; IBM — что разработчики выбирают его, когда нужна быстрая и надёжная передача данных. Это предпочтение, а не запрет: Microsoft, например, поддерживает размещение файлов баз SQL Server в общих папках SMB. Но для транзакционной базы с требованием «меньше 1 мс» обычный выбор — блочный том.</p>
+
+        <h2>TATLIN.AFA и TATLIN.UNIFIED</h2>
+        <p>Даташит TATLIN.AFA отвечает на вопрос о виде доступа одним словом: строка «Доступ к данным» содержит значение «Блочный» (с. 2), и в презентации в пункте «Доступ к данным» указан только блочный (слайд 39). Файловой системы для хостов в TATLIN.AFA нет: она отдаёт только блочные ресурсы. Это согласуется с тем, для чего она сделана: презентация называет её задачи — процессинг, биллинг, транзакционные базы данных (глава 1), то есть ровно ту нагрузку, которая предпочитает блочный доступ.</p>
+        <p>Файловый доступ в линейке TATLIN есть у другого продукта, TATLIN.UNIFIED. В истории версий TATLIN.OS (так называется программное обеспечение СХД TATLIN) на слайде 7 презентации среди вех отмечен «Файловый доступ», а в испытаниях TATLIN.UNIFIED Gen2 компания Т1 проверяла и блочные ресурсы по Fibre Channel, и файловые: создавала общие папки NFS и CIFS, подключала NFS к серверу Linux, а CIFS — к Windows Server. На слайде 61 о будущих релизах для TATLIN.UNIFIED Gen2 планируются функции, которые имеют смысл только при файловом доступе: пользовательские и групповые квоты, управление сессиями файлового доступа, просмотр прав на файлы из интерфейса. Для блочной СХД все три пункта бессмысленны: она не знает ни файлов, ни их владельцев. В той же линейке есть и TATLIN.OBJECT (слайд 6) — объектное хранилище, третий вид доступа, где данные хранятся как отдельные объекты с идентификаторами, без дерева папок; к базе банка он отношения не имеет.</p>
+
+        <h2>Ресурс в карточке инсталляции</h2>
+        <p>В карточке инсталляции банка (в последний раз она обновлялась в главе 10, где описана схема работы двух контроллеров) появились строки о том, в каком виде СХД отдаёт ёмкость базе процессинга.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Вид доступа</td><td>Блочный (у TATLIN.AFA другого нет)</td><td>Сервер БД сам управляет раскладкой данных; на пути операции нет чужой файловой системы</td></tr>
+              <tr><td>Ресурс</td><td>1 блочный ресурс (том) 20 ТБ под базу процессинга; лимит системы — до 2000 ресурсов, до 650 ТБ на ресурс</td><td>Сервер БД видит его как собственный накопитель на 20 ТБ, сам создаёт на нём файловую систему и кладёт туда файлы базы</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Для любого компьютера накопитель — это ряд блоков по 512 или 4 096 байт с номерами, а файлы появляются только благодаря файловой системе, которая хранит каталог «имя файла — список блоков». Блочный и файловый доступ отличаются одним: где работает эта файловая система. При блочном доступе хранилище отдаёт хосту том, «чистый накопитель», и файловую систему ведёт хост; при файловом хранилище ведёт её само и отдаёт по NFS или SMB общие папки, куда могут писать многие клиенты сразу.</p>
+        <p>Том, LUN и ресурс на созвонах означают одно и то же: выделенную хосту блочную ёмкость; LUN строго — номер, под которым том виден хосту, а ресурс — название тома в TATLIN. TATLIN.AFA отдаёт только блочные ресурсы, до 2000 штук и до 650 ТБ каждый, и ничего не знает о файлах на них; файловый доступ — область TATLIN.UNIFIED. Для банка это значит, что база процессинга получает блочный ресурс на 20 ТБ, а файловую систему на нём сервер БД создаёт сам.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Ресурс создан, но пока он существует только внутри СХД. Чтобы сервер <code>db-proc-01</code> увидел его у себя как накопитель, запросы «прочитай блок N» должны пройти по сети через порты FC или Ethernet и вернуться с ответом, причём по нескольким путям сразу, чтобы пережить отказ контроллера. По каким правилам хост и СХД договариваются об этом и кто из них в разговоре главный, разбирает <a href="12-access-protocols.html">глава 12</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 2: «Доступ к данным: Блочный»; с. 3, «Лимиты системы»: до 2000 ресурсов на систему, максимальный размер блочного ресурса 650 ТБ (1,9 ПБ с полками S24N).</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 6: продуктовая линейка (TATLIN.AFA, TATLIN.UNIFIED Gen2, TATLIN.OBJECT); слайд 7: «Файловый доступ» в истории версий TATLIN.OS; слайд 30: «с сохранением LUN ID»; слайд 39: «на уровне ресурсов (LUN)», пункт «Доступ к данным» — только блочный; слайд 61: планируемые файловые функции TATLIN.UNIFIED Gen2.</li>
+          <li><a href="https://web.archive.org/web/20260910111054/https://www.snia.org/sites/default/files/dictionary/SNIADictionary.pdf">SNIA Dictionary</a> (версия от 28.04.2026) — определения block, block storage (512 и 4 096 байт, раскладка по файлам файловой системой хоста), logical block address, sector, file system, volume, logical unit number, LUN, NAS, Network File System, Server Message Block.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc7530">RFC 7530: NFS Version 4 Protocol</a> — раздел 1.4: модель файловой системы сервера (иерархия папок), операции LOOKUP, OPEN, READ в одном запросе.</li>
+          <li><a href="https://learn.microsoft.com/en-us/windows-server/storage/file-server/file-server-smb-overview">Microsoft: Overview of file sharing using the SMB protocol</a> — что такое SMB; сценарий SQL Server over SMB.</li>
+          <li><a href="https://www.redhat.com/en/topics/data-storage/file-block-object-storage">Red Hat: File storage, block storage, or object storage?</a> — сравнение файлового и блочного хранения, аналогия с библиотечным каталогом, блочное хранение для крупных баз данных.</li>
+          <li><a href="https://www.ibm.com/think/topics/block-storage">IBM: What is block storage?</a> — тома как «отдельные жёсткие диски» для серверов; NAS берёт на себя права доступа, совместный доступ и блокировки файлов.</li>
+          <li><a href="https://habr.com/ru/articles/866298/">Т1 на Хабре: «Тестируем СХД Tatlin.Unified Gen2»</a> (26.02.2025) — список проверок: «создание логического тома (ресурса)», создание файловой системы на блочных ресурсах, файловые ресурсы NFS и CIFS.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

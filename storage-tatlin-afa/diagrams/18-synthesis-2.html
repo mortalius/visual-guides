@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Чтение: попадание в кэш и промах</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1000px; width: 100%; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Flowchart · глава 18</p>
+    <h1>Чтение: попадание в кэш и промах</h1>
+    <div class="diagram-container">
+<svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="18-synthesis-2-title 18-synthesis-2-desc">
+<title id="18-synthesis-2-title">Чтение: попадание в кэш и промах</title>
+<desc id="18-synthesis-2-desc">Команда чтения после шагов 1–8 проверяет кэш: при попадании ответ уходит из памяти, при промахе контроллер находит кусок по карте косвенной адресации, читает его с накопителей NVMe, распаковывает, оставляет копию в кэше и отвечает хосту.</desc>
+<defs>
+<marker id="18-synthesis-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="18-synthesis-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<path d="M 216,78 H 268" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-2-arrow)"/>
+<path d="M 448,78 H 500" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-2-arrow)"/>
+<path d="M 360,108 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-2-arrow)"/>
+<path d="M 448,206 H 500" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-2-arrow)"/>
+<path d="M 680,206 H 732" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-2-arrow)"/>
+<path d="M 824,176 V 112" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-2-arrow)"/>
+<rect x="462.4" y="56" width="23.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="474" y="65" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ДА</text>
+<rect x="373.6" y="134" width="28.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="388" y="143" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">НЕТ</text>
+<rect x="40" y="48" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="48" width="176" height="60" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="56" width="25.0" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="60.5" y="65" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1–8</text>
+<text x="128.0" y="85" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Команда чтения</text>
+<text x="128.0" y="99" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">как у записи</text>
+<rect x="272" y="48" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="272" y="48" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="280" y="56" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="287.5" y="65" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">9</text>
+<text x="360.0" y="85" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Данные в кэше?</text>
+<text x="360.0" y="99" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">проверка ядром</text>
+<rect x="504" y="48" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="504" y="48" width="176" height="60" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+<rect x="512" y="56" width="25.0" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+<text x="524.5" y="65" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HIT</text>
+<text x="592.0" y="85" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ответ из памяти</text>
+<text x="592.0" y="99" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">≈100 нс на обращение</text>
+<rect x="736" y="48" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="736" y="48" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="744" y="56" width="25.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="756.5" y="65" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OUT</text>
+<text x="824.0" y="85" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Копия в кэш, ответ</text>
+<text x="824.0" y="99" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">следующее чтение — hit</text>
+<rect x="272" y="176" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="272" y="176" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="280" y="184" width="25.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="292.5" y="193" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MAP</text>
+<text x="360.0" y="213" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карта адресов</text>
+<text x="360.0" y="227" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">где кусок в пуле</text>
+<rect x="504" y="176" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="504" y="176" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="512" y="184" width="25.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="524.5" y="193" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SSD</text>
+<text x="592.0" y="213" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Чтение с NVMe SSD</text>
+<text x="592.0" y="227" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">десятки мкс + очередь</text>
+<rect x="736" y="176" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="736" y="176" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="744" y="184" width="25.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="756.5" y="193" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LZ4</text>
+<text x="824.0" y="213" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Распаковка</text>
+<text x="824.0" y="227" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">сжатый кусок → 4 КБ</text>
+<text x="480" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">промах добавляет к задержке карту, накопитель и распаковку; попадание отвечает сразу</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Состояния СХД: отказ, остановка, рекавери</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">State machine · глава 16</p>
+    <h1>Состояния СХД: отказ, остановка, рекавери</h1>
+    <div class="diagram-container">
+<svg viewBox="0 0 960 552" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="16-failures-recovery-1-title 16-failures-recovery-1-desc">
+<title id="16-failures-recovery-1-title">Состояния СХД: отказ, остановка, рекавери</title>
+<desc id="16-failures-recovery-1-desc">СХД переходит из нормальной работы в деградированный режим при отказе компонента и возвращается после восстановления избыточности; штатная остановка идёт через graceful shutdown, пропадание питания — через сохранение кэша на батареях, и после аварийного выключения система проходит рекавери, прежде чем снова принять ввод-вывод; после штатной остановки система включается сразу в нормальную работу.</desc>
+<defs>
+<marker id="16-failures-recovery-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="16-failures-recovery-1-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="16-failures-recovery-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="16-failures-recovery-1-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+
+<path d="M 96,232 V 116 Q 96,108 104,108 H 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 488,108 H 604" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 704,72 V 48 Q 704,40 696,40 H 32 Q 24,40 24,48 V 248 Q 24,256 32,256 H 44" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 216,276 H 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 488,268 H 596" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 720,268 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 624,304 V 480 Q 624,488 616,488 H 140 Q 132,488 132,480 V 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 880,304 V 512 Q 880,520 872,520 H 112 Q 104,520 104,512 V 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 160,304 V 420 Q 160,428 168,428 H 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<path d="M 488,428 H 656 Q 664,428 664,420 V 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#16-failures-recovery-1-arrow)"/>
+<rect x="172.8" y="89" width="46.5" height="12" rx="2" fill="#f5f5f5"/>
+<text x="196" y="98" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ОТКАЗ</text>
+<rect x="495.1" y="89" width="101.7" height="12" rx="2" fill="#f5f5f5"/>
+<text x="546" y="98" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">РЕЗЕРВ/ЗАМЕНА</text>
+<rect x="323.5" y="21" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="364" y="30" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЗАПАС ЕСТЬ</text>
+<rect x="223.8" y="257" width="60.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="254" y="266" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КОМАНДА</text>
+<rect x="494.6" y="249" width="94.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="542" y="258" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ВСЁ ЗАПИСАНО</text>
+<rect x="727.5" y="249" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="768" y="258" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПОСЛЕ СБОЯ</text>
+<rect x="356.1" y="469" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="400" y="478" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЧИСТЫЙ ПУСК</text>
+<rect x="444.1" y="501" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="488" y="510" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ДАННЫЕ ЦЕЛЫ</text>
+<rect x="184.1" y="409" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="228" y="418" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">НЕТ ПИТАНИЯ</text>
+<rect x="520.6" y="409" width="94.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="568" y="418" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КЭШ СОХРАНЁН</text>
+<rect x="48" y="232" width="168" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="232" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="56" y="240" width="41" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="76.6" y="249" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NORMAL</text>
+<text x="132.0" y="276.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Нормальная работа</text>
+<text x="132.0" y="291.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">запас полный</text>
+<rect x="296" y="72" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="296" y="72" width="192" height="72" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+<rect x="304" y="80" width="52" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+<text x="329.8" y="89" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DEGRADED</text>
+<text x="392.0" y="116.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Деградированный режим</text>
+<text x="392.0" y="131.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">работает без запаса</text>
+<rect x="608" y="72" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="608" y="72" width="192" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="616" y="80" width="46" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="639.2" y="89" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RESTORE</text>
+<text x="704.0" y="116.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Восстановление</text>
+<text x="704.0" y="131.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">ребилд · failback</text>
+<rect x="296" y="232" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="296" y="232" width="192" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="304" y="240" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="329.8" y="249" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">GRACEFUL</text>
+<text x="392.0" y="276.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Graceful shutdown</text>
+<text x="392.0" y="291.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">слив кэша · метаданные</text>
+<rect x="600" y="232" width="120" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="600" y="232" width="120" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="608" y="240" width="26" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+<text x="620.8" y="249" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OFF</text>
+<text x="660.0" y="276.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Выключена</text>
+<text x="660.0" y="291.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">I/O нет</text>
+<rect x="816" y="232" width="128" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="816" y="232" width="128" height="72" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+<rect x="824" y="240" width="52" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+<text x="849.8" y="249" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RECOVERY</text>
+<text x="880.0" y="276.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Рекавери</text>
+<text x="880.0" y="291.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">кэш · проверка</text>
+<rect x="296" y="392" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="296" y="392" width="192" height="72" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+<rect x="304" y="400" width="46" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="327.2" y="409" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">BATTERY</text>
+<text x="392.0" y="436.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сохранение кэша</text>
+<text x="392.0" y="451.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">на батареях</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

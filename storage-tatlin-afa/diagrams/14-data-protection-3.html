@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Запас отказов схемы 14+2 во время ребилда</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Geist', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: 'Geist Mono', monospace; font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: #4f5d75; margin-bottom: 0.5rem; }
+    h1 { font-family: 'Instrument Serif', 'Noto Serif', serif; font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">State machine · Diagram Design</p>
+    <h1>Запас отказов схемы 14+2 во время ребилда</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 416" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="14-data-protection-3-title 14-data-protection-3-desc">
+<title id="14-data-protection-3-title">Запас отказов схемы 14+2 во время ребилда</title>
+<desc id="14-data-protection-3-desc">В норме страйп переживает два отказа; после отказа накопителя запас падает до одного, пока идёт ребилд; ещё один отказ оставляет запас ноль, а третий отказ в том же страйпе означает потерю его данных; завершённый ребилд возвращает систему в норму.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="296" y="88" width="548" height="124" rx="8" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="308" y="108" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">ОКНО РИСКА</text>
+<path d="M216 148 H318" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<rect x="244.0" y="124" width="48" height="14" fill="#f5f5f5"/>
+<text x="268" y="135" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">ОТКАЗ</text>
+<path d="M520 156 H618" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<rect x="536.0" y="132" width="68" height="14" fill="#f5f5f5"/>
+<text x="570" y="143" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">ЕЩЁ ОТКАЗ</text>
+<path d="M420 124 V68 Q420 60 412 60 H136 Q128 60 128 68 V122" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<rect x="232.0" y="36" width="84" height="14" fill="#f5f5f5"/>
+<text x="274" y="47" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕБИЛД ГОТОВ</text>
+<path d="M680 188 V232 Q680 240 672 240 H108 Q100 240 100 232 V190" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<rect x="358.0" y="250" width="84" height="14" fill="#f5f5f5"/>
+<text x="400" y="261" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕБИЛД ГОТОВ</text>
+<path d="M760 188 V298" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<rect x="778.0" y="236" width="84" height="14" fill="#f5f5f5"/>
+<text x="820" y="247" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">ТРЕТИЙ ОТКАЗ</text>
+<rect x="40" y="124" width="176" height="64" rx="6" fill="#f5f5f5"/><rect x="40" y="124" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="128.0" y="154.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Норма</text>
+<text x="128.0" y="170.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЗАПАС: 2 ОТКАЗА</text>
+<rect x="320" y="124" width="200" height="64" rx="6" fill="#f5f5f5"/><rect x="320" y="124" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="420.0" y="154.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ребилд</text>
+<text x="420.0" y="170.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЗАПАС: 1 ОТКАЗ</text>
+<rect x="620" y="124" width="200" height="64" rx="6" fill="#f5f5f5"/><rect x="620" y="124" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="720.0" y="154.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Второй отказ</text>
+<text x="720.0" y="170.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЗАПАС: 0, РЕБИЛД ИДЁТ</text>
+<rect x="620" y="300" width="200" height="64" rx="6" fill="#f5f5f5"/><rect x="620" y="300" width="200" height="64" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="720.0" y="330.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Страйп потерян</text>
+<text x="720.0" y="346.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ПОТЕРЯНО БОЛЬШЕ 2 БЛОКОВ</text>
+<text x="40" y="396" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">Схема 14+2 в общем виде: запас считается для страйпа, который лежал на отказавших накопителях; длительность состояний условная.</text>
+
+</svg>
+    </div>
+  </div>
+</body>
+</html>

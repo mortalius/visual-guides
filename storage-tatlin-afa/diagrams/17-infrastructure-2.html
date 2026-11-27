@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Асинхронная репликация между двумя площадками</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Sequence · глава 17</p>
+    <h1>Асинхронная репликация между двумя площадками</h1>
+    <div class="diagram-container">
+<svg viewBox="0 0 960 452" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="17-infrastructure-2-title 17-infrastructure-2-desc">
+<title id="17-infrastructure-2-title">Асинхронная репликация между двумя площадками</title>
+<desc id="17-infrastructure-2-desc">Хост получает подтверждение записи от СХД своей площадки сразу; по расписанию СХД фиксирует состояние ресурса снапшотом, передаёт изменения по iSCSI на СХД второй площадки, и там фиксируется новая согласованная копия.</desc>
+<defs>
+<marker id="17-infrastructure-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="17-infrastructure-2-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="17-infrastructure-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="17-infrastructure-2-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="140" y1="88" x2="140" y2="436" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="480" y1="88" x2="480" y2="436" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="820" y1="88" x2="820" y2="436" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="136" y="128" width="8" height="48" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="476" y="132" width="8" height="40" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="476" y="252" width="8" height="168" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="816" y="304" width="8" height="80" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+<path d="M 144,136 H 472" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#17-infrastructure-2-arrow)"/>
+<path d="M 476,168 H 148" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#17-infrastructure-2-arrow-accent)"/>
+<path d="M 484,260 H 520 Q 528,260 528,268 V 276 Q 528,284 520,284 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#17-infrastructure-2-arrow)"/>
+<path d="M 484,312 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#17-infrastructure-2-arrow)"/>
+<path d="M 816,340 H 780 Q 772,340 772,348 V 356 Q 772,364 780,364 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#17-infrastructure-2-arrow)"/>
+<path d="M 816,404 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#17-infrastructure-2-arrow)"/>
+<rect x="269.5" y="117" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="310" y="126" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · ЗАПИСЬ</text>
+<rect x="235.0" y="149" width="150.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="310" y="158" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · «ЗАПИСАНО» СРАЗУ</text>
+<rect x="235.0" y="191" width="150.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="310" y="200" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em" font-style="italic">ШАГИ 1–2 ПОВТОРЯЮТСЯ</text>
+<line x1="24" y1="224" x2="936" y2="224" stroke="rgba(45,49,66,0.15)" stroke-width="0.8"/>
+<rect x="20" y="229" width="180" height="12" rx="2" fill="#f5f5f5"/>
+<text x="24" y="238" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ПО РАСПИСАНИЮ · RPO 15 МИН</text>
+<rect x="540.0" y="267" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="584" y="276" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · СНАПШОТ</text>
+<rect x="571.5" y="293" width="156.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="650" y="302" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 · ИЗМЕНЕНИЯ · iSCSI</text>
+<rect x="619.4" y="347" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="684" y="356" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5 · СНАПШОТ КОПИИ</text>
+<rect x="609.5" y="385" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="650" y="394" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6 · ГОТОВО</text>
+<rect x="60" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="60" y="24" width="160" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+<rect x="68" y="32" width="31" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="83.4" y="41" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ХОСТ</text>
+<text x="140.0" y="64.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сервер БД</text>
+<text x="140.0" y="79.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01</text>
+<rect x="400" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="400" y="24" width="160" height="64" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+<rect x="408" y="32" width="62" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+<text x="439.0" y="41" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПЛОЩАДКА 1</text>
+<text x="480.0" y="64.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">СХД площадки 1</text>
+<text x="480.0" y="79.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">TATLIN.AFA · источник</text>
+<rect x="740" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="740" y="24" width="160" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="748" y="32" width="62" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+<text x="779.0" y="41" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПЛОЩАДКА 2</text>
+<text x="820.0" y="64.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">СХД площадки 2</text>
+<text x="820.0" y="79.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">TATLIN · приёмник</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

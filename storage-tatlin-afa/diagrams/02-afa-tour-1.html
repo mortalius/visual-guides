@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Карта шасси TATLIN.AFA</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;   /* white-smoke */
+      --color-ink:     #2d3142;   /* jet-black */
+      --color-muted:   #4f5d75;   /* blue-slate */
+      --color-accent:  #eb6c36;   /* atomic-tangerine */
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    /* The SVG holds its readable width (min-width == the viewBox width, so the
+       type ramp is never silently scaled down). This wrapper lets a narrow
+       screen scroll the diagram instead of the whole page. */
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    /* Paper has no scrollbar, so the local scroller would clip instead of
+       scroll. Let the diagram scale down to the sheet: smaller but whole
+       beats sharp but cut off. Must come after the svg rule above - a media
+       query adds no specificity, so a later plain rule would win. */
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Nested · карта шасси</p>
+    <h1>Карта шасси TATLIN.AFA</h1>
+
+    <!-- Replace 02-afa-tour-1 with a unique slug for this diagram before export. -->
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="02-afa-tour-1-title 02-afa-tour-1-desc">
+        <title id="02-afa-tour-1-title">Карта шасси TATLIN.AFA</title>
+        <desc id="02-afa-tour-1-desc">Лицевая сторона с 24 отсеками для накопителей, тыльная сторона с двумя блоками питания и двумя контроллерами хранения по пять слотов, а также батарейные модули и связь контроллеров внутри шасси.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+
+          <!-- OPTIONAL: dot-pattern background. Uncomment the <pattern> and the second <rect> below if you want the dotted paper look. -->
+          <!--
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+          -->
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <!-- <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/> -->
+
+        <rect x="24" y="32" width="912" height="156" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="36" y="25" width="129" height="14" fill="#f5f5f5"/>
+<text x="42" y="35" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ЛИЦЕВАЯ СТОРОНА</text>
+<rect x="48" y="60" width="128" height="108" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="60" width="128" height="108" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="112" y="104" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Индикаторы</text>
+<text x="112" y="120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">СЛЕВА</text>
+<rect x="196" y="60" width="716" height="108" rx="6" fill="#f5f5f5"/>
+<rect x="196" y="60" width="716" height="108" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="554" y="82" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">24 отсека для накопителей</text>
+<text x="554" y="97" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">НОМЕРА 00–23 · РАЗМЕР 2,5 ДЮЙМА</text>
+<rect x="218" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="246" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="274" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="302" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="330" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="358" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="386" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="414" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="442" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="470" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="498" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="526" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="554" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="582" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="610" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="638" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="666" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="694" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="722" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="750" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="778" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="806" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="834" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="862" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="24" y="220" width="700" height="320" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="36" y="213" width="129" height="14" fill="#f5f5f5"/>
+<text x="42" y="223" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ТЫЛЬНАЯ СТОРОНА</text>
+<rect x="48" y="252" width="140" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="252" width="140" height="128" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="118" y="312" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок питания</text>
+<text x="118" y="328" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">3200 ВТ</text>
+<rect x="48" y="396" width="140" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="396" width="140" height="128" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="118" y="456" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок питания</text>
+<text x="118" y="472" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">3200 ВТ</text>
+<rect x="208" y="252" width="496" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="208" y="252" width="496" height="128" rx="6" fill="#fdf0ea" stroke="#eb6c36" stroke-width="1.2"/>
+<text x="220" y="270" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Верхний контроллер хранения</text>
+<text x="692" y="270" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">5 СЛОТОВ</text>
+<rect x="220" y="280" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="312.0" y="303.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 0</text>
+<rect x="412" y="280" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="504.0" y="303.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 1</text>
+<rect x="604" y="280" width="88" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="648.0" y="303.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 2</text>
+<rect x="220" y="328" width="112" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="276.0" y="351.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 3</text>
+<rect x="340" y="328" width="240" height="40" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="460.0" y="345" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Центральная панель</text>
+<text x="460.0" y="359" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">СЕТЬ · USB · КНОПКИ</text>
+<rect x="588" y="328" width="104" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="640.0" y="351.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 4</text>
+<rect x="208" y="396" width="496" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="208" y="396" width="496" height="128" rx="6" fill="#fdf0ea" stroke="#eb6c36" stroke-width="1.2"/>
+<text x="220" y="414" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Нижний контроллер хранения</text>
+<text x="692" y="414" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">ПЕРЕВЁРНУТ</text>
+<rect x="220" y="424" width="104" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="272.0" y="447.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 4</text>
+<rect x="332" y="424" width="240" height="40" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="452.0" y="441" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Центральная панель</text>
+<text x="452.0" y="455" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">СЕТЬ · USB · КНОПКИ</text>
+<rect x="580" y="424" width="112" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="636.0" y="447.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 3</text>
+<rect x="220" y="472" width="88" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="264.0" y="495.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 2</text>
+<rect x="316" y="472" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="408.0" y="495.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 1</text>
+<rect x="508" y="472" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="600.0" y="495.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 0</text>
+<rect x="744" y="220" width="192" height="320" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="756" y="213" width="107" height="14" fill="#f5f5f5"/>
+<text x="762" y="223" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ВНУТРИ ШАССИ</text>
+<rect x="764" y="252" width="152" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="764" y="252" width="152" height="64" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="840" y="282" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Батарейный</text>
+<text x="840" y="298" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">модуль</text>
+<rect x="764" y="332" width="152" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="764" y="332" width="152" height="64" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="840" y="362" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Батарейный</text>
+<text x="840" y="378" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">модуль</text>
+<rect x="764" y="412" width="152" height="112" rx="6" fill="#f5f5f5"/>
+<rect x="764" y="412" width="152" height="112" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="840" y="452" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Связь</text>
+<text x="840" y="468" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">контроллеров</text>
+<text x="840" y="488" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">200 ГБИТ/С</text>
+<text x="840" y="502" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">БЕЗ КАБЕЛЕЙ</text>
+
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

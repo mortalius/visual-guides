@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ребилд: выделенный и распределённый резерв</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Geist', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: 'Geist Mono', monospace; font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: #4f5d75; margin-bottom: 0.5rem; }
+    h1 { font-family: 'Instrument Serif', 'Noto Serif', serif; font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Diagram Design</p>
+    <h1>Ребилд: выделенный и распределённый резерв</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 384" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="14-data-protection-2-title 14-data-protection-2-desc">
+<title id="14-data-protection-2-title">Ребилд: выделенный и распределённый резерв</title>
+<desc id="14-data-protection-2-desc">Слева при отказе накопителя все восстановленные данные пишутся на один выделенный резервный накопитель, который до отказа простаивал; справа резервное место есть на каждом накопителе, и запись восстановленных данных делится между всеми оставшимися.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="444" height="296" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">ВЫДЕЛЕННЫЙ РЕЗЕРВНЫЙ НАКОПИТЕЛЬ</text>
+<rect x="484" y="40" width="456" height="296" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="496" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">РАСПРЕДЕЛЁННОЕ РЕЗЕРВНОЕ ПРОСТРАНСТВО</text>
+<path d="M72 144 V204 Q72 212 80 212 H180 Q188 212 188 220 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<path d="M156 144 V188 Q156 196 164 196 H216 Q224 196 224 204 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<path d="M324 144 V188 Q324 196 316 196 H264 Q256 196 256 204 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<path d="M408 144 V204 Q408 212 400 212 H300 Q292 212 292 220 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+<rect x="36" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="36" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="72.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н1</text>
+<text x="72.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="120" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="120" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="156.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н2</text>
+<text x="156.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="204" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="204" y="72" width="72" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="240.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н3</text>
+<text x="240.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ОТКАЗ</text>
+<rect x="288" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="288" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="324.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н4</text>
+<text x="324.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="372" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="372" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="408.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н5</text>
+<text x="408.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="156" y="248" width="168" height="56" rx="6" fill="#f5f5f5"/><rect x="156" y="248" width="168" height="56" rx="6" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="240.0" y="274.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Резервный</text>
+<text x="240.0" y="290.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДО ОТКАЗА ПРОСТАИВАЕТ</text>
+<text x="36" y="324" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ВСЯ ЗАПИСЬ ВОССТАНОВЛЕНИЯ — НА ОДИН НАКОПИТЕЛЬ</text>
+<rect x="500" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="500" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="530.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н1</text>
+<text x="530.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="506" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="530.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="572" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="572" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="602.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н2</text>
+<text x="602.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="578" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="602.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="644" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="644" y="72" width="60" height="216" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="674.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н3</text>
+<text x="674.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ОТКАЗ</text>
+<rect x="650" y="216" width="48" height="64" rx="4" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="674.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="716" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="716" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="746.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н4</text>
+<text x="746.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="722" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="746.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="788" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="788" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="818.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н5</text>
+<text x="818.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="794" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="818.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="860" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="860" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="890.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Н6</text>
+<text x="890.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="866" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="890.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="9" fill="#4f5d75">РЕЗЕРВ</text>
+<text x="500" y="324" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЗАПИСЬ ДЕЛИТСЯ МЕЖДУ ПЯТЬЮ ОСТАВШИМИСЯ НАКОПИТЕЛЯМИ</text>
+<rect x="500" y="356" width="16" height="12" rx="2" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="524" y="366" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЗАЛИТЫЙ РЕЗЕРВ — СЮДА ПИШУТСЯ ВОССТАНОВЛЕННЫЕ БЛОКИ</text>
+<text x="20" y="366" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">СТРЕЛКИ — ПЕРЕСЧЁТ И ЗАПИСЬ НА РЕЗЕРВНЫЙ</text>
+
+</svg>
+    </div>
+  </div>
+</body>
+</html>

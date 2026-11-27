@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 8. Накопители: от HDD до NVMe — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="08-drives">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 8 · ~20 мин</p>
+          <h1>Накопители: от HDD до NVMe</h1>
+          <p class="meta">Предыдущая: <a href="07-network-cards.html">глава 7</a> · Следующая: <a href="09-power.html">глава 9</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>отличить HDD от SSD и объяснить, откуда у первого миллисекунды и сотни IOPS, а у второго микросекунды и миллионы IOPS;</li>
+              <li>объяснить, чем NVMe отличается от SATA и SAS и почему много очередей команд дают параллельность;</li>
+              <li>отличить на фото накопитель 2,5 дюйма U.2/U.3 от M.2 и EDSFF, объяснить, чем U.3 отличается от U.2, и сказать, какие из них стоят в TATLIN.AFA;</li>
+              <li>посчитать по DWPD, сколько терабайт можно записать на накопитель за срок гарантии, и выбрать между рядами 1 и 3 DWPD;</li>
+              <li>объяснить, что такое бэкплейн, горячая замена и системный накопитель и зачем накопителю два порта.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>В прошлых главах данные дошли от серверов банка через сетевые карты до процессоров контроллера, и по линиям PCIe им осталось пройти последний участок — до накопителей в передних отсеках. Именно там данные живут, и именно накопители в конечном счёте определяют ёмкость системы и нижнюю границу её задержки: как бы быстро ни работал контроллер, чтение, которого нет в кэш-памяти СХД, ждёт ответа накопителя.</p>
+        <p>На созвонах о накопителях говорят на своём языке: «NVMe, не SAS», «U.3-отсеки», «ставим 3,84 на один DWPD», «системные диски зарезервированы». В даташите TATLIN.AFA те же слова занимают три строки: отсеки «U.2/U.3 PCIe Gen5», накопители «NVMe SSD 1 DWPD» и «NVMe SSD 3 DWPD» с перечнем ёмкостей, а на первой странице — «End-to-end NVMe». За этими словами стоят физика накопителя, язык, на котором он говорит с контроллером, и разъём, в который он вставлен.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Накопитель — устройство, на котором данные физически лежат и сохраняются без питания; скорость работы с ним описывают IOPS (операций в секунду) и задержка (время ответа на одну операцию) (<a href="01-storage-basics.html">глава 1</a>). Накопители TATLIN.AFA вставляются спереди в 24 отсека размером 2,5 дюйма (<a href="02-afa-tour.html">глава 2</a>). К процессору накопитель подключается по PCIe, обычно на четыре линии: Gen5 x4 даёт около 15,75 ГБ/с в каждую сторону (<a href="05-pcie.html">глава 5</a>). Формфактор — стандартные размеры, форма и крепление устройства, от которых зависит, куда оно физически встанет (<a href="06-card-form-factors.html">глава 6</a>).</p>
+        </div>
+
+        <h2>Вращающиеся диски и микросхемы</h2>
+        <h3>Как устроен HDD</h3>
+        <p><strong>HDD</strong> (hard disk drive, жёсткий диск) — накопитель, который хранит данные в магнитном слое на вращающихся пластинах и читает их головками на подвижном рычаге. Пластин в корпусе несколько, они насажены на одну ось, у каждой поверхности своя головка, а все головки закреплены на общем рычаге, который поворачивается и переводит их на нужную дорожку. У современного серверного HDD Seagate Exos до 3 ТБ на пластину и до 32 ТБ в корпусе размером 3,5 дюйма (<a href="https://www.seagate.com/content/dam/seagate/assets/support/internal-hard-drive/enterprise-hard-drives/exos/exos-ds2046.1-2512-en_us_V2_en_IN.pdf">даташит Seagate Exos</a>).</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/3/38/Seagate_ST33232A_hard_disk_inner_view.jpg/1280px-Seagate_ST33232A_hard_disk_inner_view.jpg" alt="Вскрытый жёсткий диск: стопка из трёх блестящих пластин справа, слева поворотный рычаг с головками и оранжевым шлейфом" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: справа — стопка из трёх пластин на одной оси, слева — рычаг, концы которого с головками заходят между пластинами. Чтобы прочитать случайный блок, рычаг должен повернуться, а пластина — довернуть нужный участок под головку. Это старый Seagate Medalist 1998 года, но механика у современных HDD та же.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Seagate_ST33232A_hard_disk_inner_view.jpg">Wikimedia Commons</a>, автор Eric Gaba (Sting), CC BY-SA 3.0</span></figcaption>
+        </figure>
+
+        <p>Из механики следует цена каждой случайной операции. Пластины Exos вращаются со скоростью 7200 оборотов в минуту, то есть один оборот длится 60 ÷ 7200 ≈ 8,3 мс, и в среднем нужный сектор подходит под головку через половину оборота. Это и есть указанная в даташите «средняя задержка» 4,16 мс, а к ней ещё добавляется время, за которое рычаг переводит головку на нужную дорожку. Поэтому на случайном чтении блоками по 4 КБ такой диск выдаёт около 170 IOPS, даже когда ему дают 16 команд сразу. Последовательное чтение, где головке не нужно прыгать, идёт со скоростью до 285 МБ/с.</p>
+
+        <h3>SSD и флеш-память NAND</h3>
+        <p><strong>SSD</strong> (solid state drive, твердотельный накопитель) — накопитель без движущихся частей, который хранит данные в микросхемах памяти. Внутри него стоит <strong>флеш-память NAND</strong>: энергонезависимая память на полупроводниковых ячейках, каждая из которых держит один или несколько бит в виде электрического заряда (<a href="https://americas.kioxia.com/content/dam/kioxia/en-us/business/memory/asset/KIOXIA-SSD-NAND-Endurance-Tech-Brief.pdf">Kioxia, How Does Endurance Work in SSDs?</a>). Раз нет ни пластин, ни рычага, нет и ожидания оборота: время ответа определяется электроникой. У Micron 9550, серверного SSD с PCIe Gen5, типичная задержка чтения 4 КБ — 60 мкс, то есть в 70 раз меньше одного только полуоборота пластины HDD, а случайное чтение достигает 3 300 000 IOPS (<a href="https://www.micron.com/content/dam/micron/global/public/products/data-sheet/ssd/9550-nvme-ssd-tech-prod-spec.pdf">спецификация Micron 9550</a>).</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th></th><th>HDD Seagate Exos, 7200 об/мин</th><th>SSD Micron 9550, PCIe Gen5</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Задержка чтения</th><td>4,16 мс — только ожидание полуоборота, плюс перемещение головки</td><td>60 мкс, типичное значение при одной команде за раз</td></tr>
+              <tr><th scope="row">Случайное чтение 4 КБ</th><td>≈170 IOPS при 16 командах сразу</td><td>до 3 300 000 IOPS при 512 командах сразу</td></tr>
+              <tr><th scope="row">Последовательное чтение</th><td>до 285 МБ/с</td><td>до 14 000 МБ/с</td></tr>
+              <tr><th scope="row">Ёмкость в линейке</th><td>до 32 ТБ, 3,5 дюйма</td><td>до 30,72 ТБ, U.2, E1.S, E3.S</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>Числа взяты из даташитов производителей и измерены в разных условиях, поэтому сравнивать их стоит по порядку величины. Порядок величины и решает вопрос для банка: 24 таких HDD дали бы на случайном чтении около 24 × 170 ≈ 4 000 IOPS, а база процессинга требует 200 000 (глава 1). Одного SSD из таблицы хватило бы с запасом.</p>
+        <p>У флеш-памяти своя слабость — износ. Перед записью новых данных участок флеш-памяти нужно стереть, и каждый цикл «запись — стирание» понемногу разрушает изолирующий слой ячейки, пока она не перестанет надёжно держать заряд (Kioxia). SSD сам распределяет записи по всем ячейкам равномерно, чтобы ни одна область не изнашивалась раньше других (<a href="https://download.semiconductor.samsung.com/resources/white-paper/S190311-SAMSUNG-Memory-Over-Provisioning-White-paper_10129514043122.pdf">Samsung, Over-Provisioning White Paper</a>), но объём, который можно записать за жизнь накопителя, конечен.</p>
+
+        <h2>Как накопитель говорит с контроллером</h2>
+        <h3>Интерфейсы времён HDD</h3>
+        <p>Накопителю мало физически стоять в отсеке: контроллер должен передавать ему команды «прочитай» и «запиши» и получать данные. Для HDD сложились два интерфейса. <strong>SATA</strong> (Serial ATA) — интерфейс подключения накопителей со скоростью 6 Гбит/с и одним портом; так подключаются, например, SATA-модели Seagate Exos. <strong>SAS</strong> — интерфейс серверных накопителей со скоростью 12 Гбит/с, у которого бывает два порта: у SAS-моделей тех же Exos в даташите указано два порта интерфейса. Через SATA и SAS подключают и SSD, но потолок у них остаётся прежним.</p>
+        <p>Разъёмы SATA и SAS на накопителе похожи, но различаются одной деталью — на фото ниже.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/9/98/SASvsSATA_Connector.JPG/1280px-SASvsSATA_Connector.JPG" alt="Торцы двух жёстких дисков рядом: слева SAS-диск, у которого две группы золотых контактов соединены пластиковой перемычкой, справа SATA-диск с промежутком между группами; стрелки с подписями No Gap и Gap" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: у обоих разъёмов короткая группа контактов (данные) и длинная (питание). У SATA (справа) между ними пустой промежуток, у SAS (слева) он закрыт пластиковой перемычкой. Поэтому SATA-накопитель входит в гнездо для SAS, а SAS-накопитель в гнездо SATA не встанет (<a href="https://en.wikipedia.org/wiki/Serial_Attached_SCSI">Википедия, Serial Attached SCSI</a>).
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:SASvsSATA_Connector.JPG">Wikimedia Commons</a>, автор Gmelander, CC BY-SA 3.0</span></figcaption>
+        </figure>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/8/89/2.5-inch_SATA_drive_on_top_of_a_3.5-inch_SATA_drive%2C_close-up_of_data_and_power_connectors.jpg" alt="Жёсткий диск 2,5 дюйма лежит на диске 3,5 дюйма; у обоих на торце одинаковые разъёмы SATA: короткий из 7 контактов и длинный из 15" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: сверху диск 2,5 дюйма, снизу — заметно более широкий 3,5 дюйма, а разъём SATA у них одинаковый: слева 7 контактов данных, справа 15 контактов питания, между ними промежуток. Отсеки TATLIN.AFA рассчитаны на 2,5 дюйма (глава 2).
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:2.5-inch_SATA_drive_on_top_of_a_3.5-inch_SATA_drive,_close-up_of_data_and_power_connectors.jpg">Wikimedia Commons</a>, автор Dsimic, CC BY-SA 3.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/SAS_Stecker_IMGP6732.jpg/1280px-SAS_Stecker_IMGP6732.jpg" alt="Крупный план разъёма SAS-диска: чёрная пластиковая рамка, слева короткая группа золотых контактов, справа длинная, между ними сплошная пластиковая перемычка" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: разъём SAS-диска крупно — между короткой и длинной группой контактов сплошная перемычка. По ней SAS-накопитель отличают от SATA, не читая этикетку.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:SAS_Stecker_IMGP6732.jpg">Wikimedia Commons</a>, автор Smial, CC BY-SA 2.0 de</span></figcaption>
+          </figure>
+        </div>
+        <p>Потолок задаёт не только скорость в гигабитах, но и то, сколько работы накопитель может принять сразу. Контроллер выдаёт накопителю команды, и те, которые ещё не выполнены, ждут в очереди команд — списке, из которого накопитель берёт их по одной или пачкой. По обзору консорциума NVM Express, SATA-накопитель держит одну очередь до 32 команд, SAS — до 256, и для HDD этого хватало (<a href="https://nvmexpress.org/wp-content/uploads/NVMe_Overview.pdf">NVM Express Overview</a>). Возможности флеш-памяти такие очереди использовать полностью не дают: тот же обзор называет потолком SATA 200 000 IOPS, тогда как один SSD из таблицы выше выдаёт больше чем в шестнадцать раз больше.</p>
+
+        <h3>Интерфейс, придуманный для флеш-памяти</h3>
+        <p><strong>NVMe</strong> (NVM Express) — интерфейс и набор команд для накопителей на энергонезависимой памяти, подключённых напрямую к PCIe; его с нуля разработали под флеш-память, а не под вращающиеся диски. Ключевое отличие — очереди: NVMe допускает до 65 536 очередей по 65 536 команд, и команда и ответ на неё обрабатываются на одном ядре процессора (глава 3), так что каждое ядро получает собственную очередь. Кроме того, на обработку одного запроса NVMe тратит меньше половины тех процессорных инструкций, которые уходят на SATA или SAS (NVM Express Overview).</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:08-drives-2 -->
+<svg viewBox="0 0 960 352" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="08-drives-2-title 08-drives-2-desc" id="d-08-drives-2-root">
+<title id="08-drives-2-title">Очереди команд: SATA/SAS и NVMe</title>
+<desc id="08-drives-2-desc">Слева четыре ядра процессора отправляют команды в одну общую очередь накопителя SATA или SAS; справа у каждого ядра своя очередь NVMe к тому же накопителю.</desc>
+<defs>
+      <style>
+      #d-08-drives-2-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-08-drives-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-08-drives-2-root .diagram-container { overflow-x: visible; }</style><marker id="d-08-drives-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="440" height="264" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">SATA / SAS · ОДНА ОЧЕРЕДЬ</text>
+
+<rect x="500" y="40" width="440" height="264" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="512" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">NVMe · ОЧЕРЕДЬ У КАЖДОГО ЯДРА</text>
+
+<line x1="84" y1="124" x2="84" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="188" y1="124" x2="188" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="292" y1="124" x2="292" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="396" y1="124" x2="396" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="240" y1="212" x2="240" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="564" y1="124" x2="564" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="564" y1="212" x2="564" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="668" y1="124" x2="668" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="668" y1="212" x2="668" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="772" y1="124" x2="772" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="772" y1="212" x2="772" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="876" y1="124" x2="876" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<line x1="876" y1="212" x2="876" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-2-arrow)"/>
+
+<rect x="40" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="40" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="84.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 1</text>
+
+<rect x="144" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="144" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="188.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 2</text>
+
+<rect x="248" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="248" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="292.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 3</text>
+
+<rect x="352" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="352" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="396.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 4</text>
+
+<rect x="60" y="164" width="360" height="48" rx="6" fill="#f5f5f5"/><rect x="60" y="164" width="360" height="48" rx="6" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="240.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Одна очередь</text>
+<text x="240.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДО 32 (SATA) / 256 (SAS) КОМАНД</text>
+
+<rect x="180" y="244" width="120" height="44" rx="6" fill="#f5f5f5"/><rect x="180" y="244" width="120" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="240.0" y="271.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Накопитель</text>
+
+<rect x="520" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="520" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="564.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 1</text>
+
+<rect x="520" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="520" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="564.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="564.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДО 64K</text>
+
+<rect x="624" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="624" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="668.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 2</text>
+
+<rect x="624" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="624" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="668.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="668.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДО 64K</text>
+
+<rect x="728" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="728" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="772.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 3</text>
+
+<rect x="728" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="728" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="772.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="772.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДО 64K</text>
+
+<rect x="832" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="832" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="876.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ядро 4</text>
+
+<rect x="832" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="832" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="876.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="876.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДО 64K</text>
+
+<rect x="540" y="244" width="360" height="44" rx="6" fill="#f5f5f5"/><rect x="540" y="244" width="360" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="720.0" y="271.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Накопитель</text>
+
+<text x="20" y="332" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Слева ядра ждут друг друга у общей очереди; справа каждое ядро ставит команды в свою, и накопитель выполняет их параллельно.</text>
+</svg>
+<!-- /DIAGRAM:08-drives-2 -->
+          </div>
+          <figcaption>Слева ядра контроллера отправляют команды в одну общую очередь накопителя SATA или SAS, справа у каждого ядра своя очередь NVMe к тому же накопителю.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="18,38,444,268"><strong>SATA и SAS.</strong> Интерфейсы, сложившиеся для HDD: 6 и 12 Гбит/с. Для вращающихся дисков одной очереди хватало, а флеш-память она использовать полностью не даёт: потолок SATA по обзору NVM Express — 200 000 IOPS.</li>
+            <li data-box="518,38,424,268"><strong>NVMe.</strong> Интерфейс, разработанный с нуля под флеш-память и подключённый к PCIe напрямую. На обработку одного запроса он тратит меньше половины процессорных инструкций, которые уходят на SATA или SAS.</li>
+            <li data-box="36,76,408,52"><strong>Ядра контроллера.</strong> Каждое ядро выдаёт накопителю свои команды «прочитай» и «запиши», но поставить их можно только в общую очередь, поэтому ядра ждут друг друга.</li>
+            <li data-box="56,160,368,56"><strong>Одна очередь.</strong> Список ещё не выполненных команд, из которого накопитель берёт их по одной или пачкой. У SATA в ней до 32 команд, у SAS — до 256.</li>
+            <li data-box="176,240,128,52"><strong>Накопитель SATA или SAS.</strong> SSD тоже подключают через эти интерфейсы, но потолок остаётся прежним. У SATA-накопителя один порт, у SAS бывает два.</li>
+            <li data-box="516,76,408,52"><strong>Ядра контроллера.</strong> Команда и ответ на неё обрабатываются на одном ядре (глава 3), поэтому каждое ядро получает собственную очередь и не ждёт соседей.</li>
+            <li data-box="516,160,408,56"><strong>Очереди NVMe.</strong> NVMe допускает до 65 536 очередей по 65 536 команд. Так накопитель получает сотни команд сразу: 3 300 000 IOPS у Micron 9550 измерены при 512 командах разом.</li>
+            <li data-box="536,240,368,52"><strong>Накопитель NVMe.</strong> Подключён по PCIe, обычно на четыре линии: Gen5 x4 даёт около 15,75 ГБ/с в каждую сторону. В TATLIN.AFA все накопители такие — отсюда «All-NVMe».</li>
+          </ul>
+        </figure>
+
+        <p>Отсюда и берётся параллельность: ядра не ждут друг друга у общей очереди, а накопитель получает сотни команд сразу — миллионы IOPS у SSD из таблицы выше измерены при 512 командах разом.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Интерфейс</th><th>Скорость подключения</th><th>Очереди команд</th><th>Портов у накопителя</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">SATA</th><td>6 Гбит/с</td><td>1 очередь, до 32 команд</td><td>1</td></tr>
+              <tr><th scope="row">SAS</th><td>12 Гбит/с</td><td>1 очередь, до 256 команд</td><td>1 или 2</td></tr>
+              <tr><th scope="row">NVMe</th><td>PCIe x4: Gen4 ≈ 7,88 ГБ/с, Gen5 ≈ 15,75 ГБ/с в каждую сторону</td><td>до 65 536 очередей по 65 536 команд</td><td>1 (x4) или 2 (по x2)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Какой формы бывает накопитель</h2>
+        <p>Интерфейс говорит, на каком языке накопитель общается с контроллером, а формфактор — в какой отсек он встанет. Для NVMe-накопителей в серверах и СХД встречаются четыре семейства.</p>
+
+        <h3>Накопители в корпусе 2,5 дюйма</h3>
+        <p><strong>U.2</strong> — формфактор NVMe-накопителя в корпусе 2,5 дюйма с разъёмом SFF-8639, через который к накопителю приходят четыре линии PCIe и питание. Толщина корпуса обычно 15 мм, как у Micron 9550 в варианте U.2 (NVM Express Overview; <a href="https://www.micron.com/content/dam/micron/global/public/products/data-sheet/ssd/9550-nvme-ssd-tech-prod-spec.pdf">Micron 9550</a>). Разъём SFF-8639 физически рассчитан на NVMe, SAS и SATA, но в серверах на основе U.2 накопитель NVMe нельзя поставить в отсек, разведённый под SAS или SATA, и наоборот, если отсек заранее не подготовили под оба варианта.</p>
+        <p><strong>U.3</strong> — следующая версия того же формфактора: корпус и разъём SFF-8639 прежние, а разводка контактов изменена так, что один и тот же отсек принимает накопители NVMe, SAS и SATA, если за ним стоит контроллер, умеющий все три (такой отсек называют tri-mode). Накопители U.3 обязаны работать и в отсеках U.2 (<a href="https://www.storagereview.com/news/evolving-storage-with-sff-ta-1001-u-3-universal-drive-bays">StorageReview, Evolving Storage with SFF-TA-1001 U.3 Universal Drive Bays</a>). Kioxia CM7-R из главы 5, например, выпускается как U.3.</p>
+
+        <h3>Плата без корпуса</h3>
+        <p><strong>M.2</strong> — формфактор накопителя в виде узкой платы без корпуса с краевым разъёмом; размер записывают четырьмя-пятью цифрами, например 2280 — плата шириной 22 мм и длиной 80 мм (<a href="https://lenovopress.lenovo.com/lp0769-thinksystem-m2-drives-adapters">Lenovo Press, ThinkSystem M.2 Drives and Adapters</a>). В серверах M.2 почти не используют для данных: Lenovo прямо пишет, что это формфактор, который применяют в первую очередь для загрузки операционной системы. Обычно ставят два M.2 с одинаковыми копиями, чтобы отказ одного не останавливал сервер, а в некоторых серверах такие накопители меняются на ходу спереди или сзади.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/1/1f/MSATA_SATA_M.2_NVMeSSD.jpg/1280px-MSATA_SATA_M.2_NVMeSSD.jpg" alt="Четыре зелёные платы M.2 разной длины на ткани; у нижнего края каждой — золотой краевой разъём с одним или двумя вырезами" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: на нижнем краю каждой платы — золотые контакты краевого разъёма и вырезы в нём. Вырез-ключ — пропуск в ряду контактов, который не даёт вставить плату в неподходящий слот. Две средние платы — накопители M.2 с подключением SATA (2242 и 2280): у них два выреза, в позициях B и M. Правая — накопитель 2280 с подключением по PCIe: вырез один, в позиции M. По <a href="https://en.wikipedia.org/wiki/M.2">Википедии</a>, обычно так и есть: M.2 SATA — с ключом B или B+M, M.2 NVMe — с ключом M. Левая маленькая плата — не накопитель, а беспроводная сетевая карта.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:MSATA_SATA_M.2_NVMeSSD.jpg">Wikimedia Commons</a>, автор ガラパリ, CC BY-SA 4.0</span></figcaption>
+        </figure>
+        <p>Так появляется отдельная роль. <strong>Системный накопитель</strong> — накопитель, на котором хранится программное обеспечение самого устройства (операционная система), а не данные пользователей. У TATLIN.AFA системные накопители упомянуты в презентации среди ключевых компонентов, которые зарезервированы и меняются без остановки (слайд 17).</p>
+
+        <h3>Новое семейство EDSFF</h3>
+        <p><strong>EDSFF</strong> (Enterprise and Datacenter Standard Form Factor) — семейство формфакторов накопителей для серверов и центров обработки данных, задуманное, чтобы снять ограничения прежних формфакторов: по описанию Kioxia, оно лучше отводит тепло и позволяет плотнее заполнить шасси (<a href="https://americas.kioxia.com/en-ca/business/ssd/solution/edsff.html">Kioxia, EDSFF</a>). Чаще всего встречаются два: узкий E1.S и более широкий E3.S (Micron 9550 выпускается во всех трёх формфакторах: U.2, E1.S и E3.S). Разъём EDSFF рассчитан на PCIe 5.0 и 6.0, накопитель E3 может занимать до 16 линий и потреблять до 70 Вт, тогда как накопители 2,5 дюйма с разъёмом SFF-8639 обычно ограничены 25 Вт (Kioxia). В TATLIN.AFA отсеки U.2/U.3, а E1.S и E3.S встретятся при обсуждении других серверов и систем хранения.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/e/e2/OCZ_Z6300_NVMe_flash_SSD%2C_U.2_%28SFF-8639%29_form-factor.jpg/1280px-OCZ_Z6300_NVMe_flash_SSD%2C_U.2_%28SFF-8639%29_form-factor.jpg" alt="Два металлических накопителя 2,5 дюйма OCZ Z-Drive 6300, у левого виден торцевой разъём с золотыми контактами" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: U.2 — корпус 2,5 дюйма толщиной 15 мм. На торце левого накопителя — разъём SFF-8639 с длинным рядом контактов, по которым приходят линии PCIe и питание. Отличие от SATA и SAS видно при увеличении: там, где у SATA промежуток, а у SAS пустая перемычка, у SFF-8639 стоит ещё одна группа контактов, и ряд выглядит почти сплошным.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:OCZ_Z6300_NVMe_flash_SSD,_U.2_(SFF-8639)_form-factor.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://americas.kioxia.com/content/dam/kioxia/shared/business/ssd/solution/edsff/img/m2-to-e1s.jpg" alt="Плата M.2 SSD и стрелка к узкому длинному накопителю Kioxia XD8 в формфакторе E1.S" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: слева голая плата M.2 с краевым разъёмом, справа E1.S — узкий накопитель в корпусе-радиаторе. Стрелку нарисовал производитель: E1.S он предлагает там, где раньше стоял M.2.
+              <span class="credit">Источник: <a href="https://americas.kioxia.com/en-ca/business/ssd/solution/edsff.html">Kioxia, EDSFF</a>, материалы производителя</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://americas.kioxia.com/content/dam/kioxia/shared/business/ssd/solution/edsff/img/2.5-to-e3.jpg" alt="Чёрный SSD 2,5 дюйма и стрелка к плоскому накопителю Kioxia CM9 в формфакторе E3.S" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: справа E3.S — он шире накопителя 2,5 дюйма, на торце краевой разъём EDSFF вместо SFF-8639. Слева — обобщённый SSD 2,5 дюйма с картинки производителя.
+              <span class="credit">Источник: <a href="https://americas.kioxia.com/en-ca/business/ssd/solution/edsff.html">Kioxia, EDSFF</a>, материалы производителя</span></figcaption>
+          </figure>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Формфактор</th><th>Разъём и спецификация</th><th>Где встречается</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">U.2</th><td>2,5 дюйма, SFF-8639, PCIe x4</td><td>отсеки серверов и СХД, в том числе TATLIN.AFA</td></tr>
+              <tr><th scope="row">U.3</th><td>2,5 дюйма, SFF-8639 с разводкой SFF-TA-1001</td><td>то же; отсек tri-mode принимает NVMe, SAS и SATA</td></tr>
+              <tr><th scope="row">M.2</th><td>плата, краевой разъём, размеры вида 2280</td><td>загрузочные и системные накопители серверов, ноутбуки</td></tr>
+              <tr><th scope="row">E1.S / E3.S</th><td>EDSFF, SFF-TA-1006 / SFF-TA-1008</td><td>новые серверы и системы хранения</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Отсек изнутри: бэкплейн и горячая замена</h2>
+        <h3>Плата за отсеками</h3>
+        <p>Накопитель в отсеке не соединяется кабелем с контроллером напрямую. За рядом отсеков стоит <strong>бэкплейн</strong> — печатная плата, в разъёмы которой спереди вставляются накопители, а сзади подключаются кабели или разъёмы к контроллерам; по нему к каждому отсеку приходят линии и питание, на нём же обычно стоят индикаторы отсеков. Задвигая накопитель в отсек, техник на самом деле вставляет его разъём в разъём бэкплейна.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/5b/Supermicro_BPN-SAS3-213A_disk_backplane_with_SFF-8482_connectors.jpg/1280px-Supermicro_BPN-SAS3-213A_disk_backplane_with_SFF-8482_connectors.jpg" alt="Зелёная печатная плата с рядом чёрных разъёмов для накопителей, вырезами и подписями ACT и FAIL у светодиодов" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: каждый чёрный разъём — один отсек, рядом номера отсеков (#10, #11, #12) и светодиоды с подписями ACT (активность) и FAIL (отказ). Это бэкплейн Supermicro на 16 накопителей SAS/SATA с разъёмами SFF-8482; в отсеках для NVMe на том же месте стоят разъёмы SFF-8639.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Supermicro_BPN-SAS3-213A_disk_backplane_with_SFF-8482_connectors.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+        </figure>
+
+        <h3>Замена без остановки</h3>
+        <p><strong>Горячая замена</strong> — замена компонента без выключения системы: отказавший накопитель вынимают из работающей СХД и вставляют новый, а серверы банка продолжают работать. Для этого накопитель должен выдерживать подключение и отключение под питанием, и в спецификациях это записано явно: и Micron 9550, и Seagate Exos заявлены как накопители с поддержкой горячего подключения, а Micron отдельно указывает, что выдерживает внезапную установку и внезапное извлечение. Сам накопитель стоит в салазках, которые вынимаются спереди (глава 2), а индикатор над отсеком помогает технику найти нужный.</p>
+
+        <figure class="photo">
+          <img src="images/afa-front-drive-bays.jpg" alt="Лицевая сторона TATLIN.AFA без безеля: вертикальные накопители в салазках с номерами 00–10 и зелёными индикаторами над ними" loading="lazy">
+          <figcaption>На что смотреть: каждый накопитель стоит вертикально в своих салазках, над отсеком — номер и зелёный индикатор. Номер отсека и индикатор позволяют вынуть именно тот накопитель, на который указывает система.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 10</span></figcaption>
+        </figure>
+
+        <p>В презентации TATLIN.AFA среди преимуществ названы «резервирование и горячая замена ключевых компонентов» и добавление накопителей «на ходу», по одному (слайд 14). Для банка это значит, что отказавший накопитель меняют и новый добавляют, не останавливая процессинг: при требовании доступности 99,999 % из главы 1 (около 5 минут простоя в год) на остановку ради замены накопителя времени нет.</p>
+
+        <h3>Два порта у одного накопителя</h3>
+        <p>У СХД с двумя контроллерами есть вопрос, которого нет у сервера: как сделать, чтобы к одному накопителю могли обращаться оба контроллера. Презентация TATLIN.AFA формулирует требование так: «Все диски доступны обоим контроллерам» (слайд 17). Одно из решений — двухпортовый накопитель. Kioxia CM7-R может работать как одно подключение PCIe Gen5 x4 или как два независимых по x2, и производитель описывает его как двухпортовую конструкцию для систем высокой доступности (<a href="https://americas.kioxia.com/en-us/business/ssd/enterprise-ssd/cm7-r.html">Kioxia CM7-R</a>). В такой схеме каждый порт подключён к своему контроллеру, и если один контроллер или один порт выйдет из строя, второй сохраняет доступ к данным (<a href="https://pcper.com/2019/04/intel-launches-dual-port-optane-dc-d4800x-enterprise-ssd-high-availability-workloads/">PC Perspective о двухпортовом Intel D4800X</a>).</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:08-drives-1 -->
+<svg viewBox="0 0 960 352" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="08-drives-1-title 08-drives-1-desc" id="d-08-drives-1-root">
+<title id="08-drives-1-title">Двухпортовый накопитель NVMe и два контроллера</title>
+<desc id="08-drives-1-desc">Накопитель в отсеке делит четыре линии PCIe на два порта по две линии; через бэкплейн порт A идёт к одному контроллеру, порт B к другому, так что каждый контроллер имеет собственный путь к накопителю.</desc>
+<defs>
+      <style>
+      #d-08-drives-1-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-08-drives-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-08-drives-1-root .diagram-container { overflow-x: visible; }</style><marker id="d-08-drives-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="240" height="256" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">ОТСЕК</text>
+
+<rect x="300" y="40" width="256" height="256" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="312" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">БЭКПЛЕЙН</text>
+
+<rect x="600" y="40" width="340" height="256" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="612" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">КОНТРОЛЛЕРЫ ХРАНЕНИЯ</text>
+
+<line x1="644" y1="136" x2="540" y2="136" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-1-arrow)"/>
+<rect x="564" y="112" width="52" height="14" fill="#f5f5f5"/>
+<text x="590" y="123" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">PCIE X2</text>
+
+<line x1="644" y1="224" x2="540" y2="224" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-1-arrow)"/>
+<rect x="564" y="200" width="52" height="14" fill="#f5f5f5"/>
+<text x="590" y="211" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">PCIE X2</text>
+
+<line x1="324" y1="136" x2="240" y2="136" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-1-arrow)"/>
+<rect x="244" y="112" width="72" height="14" fill="#f5f5f5"/>
+<text x="280" y="123" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">ПОРТ A · X2</text>
+
+<line x1="324" y1="224" x2="240" y2="224" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-08-drives-1-arrow)"/>
+<rect x="244" y="200" width="72" height="14" fill="#f5f5f5"/>
+<text x="280" y="211" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">ПОРТ B · X2</text>
+
+<rect x="44" y="96" width="192" height="168" rx="6" fill="#f5f5f5"/><rect x="44" y="96" width="192" height="168" rx="6" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="140.0" y="169.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Накопитель NVMe</text>
+<text x="140.0" y="186.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">U.2/U.3</text>
+<text x="140.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДВА ПОРТА ПО X2</text>
+
+
+<rect x="324" y="96" width="212" height="168" rx="6" fill="#f5f5f5"/><rect x="324" y="96" width="212" height="168" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="430.0" y="161.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Бэкплейн</text>
+<text x="430.0" y="178.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">РАЗЪЁМ SFF-8639</text>
+<text x="430.0" y="194.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЛИНИИ PCIE</text>
+<text x="430.0" y="210.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">И ПИТАНИЕ</text>
+
+<rect x="644" y="104" width="272" height="64" rx="6" fill="#f5f5f5"/><rect x="644" y="104" width="272" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="780.0" y="133.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Контроллер 1</text>
+<text x="780.0" y="150.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ПОЛУЧАЕТ ПОРТ A</text>
+
+<rect x="644" y="192" width="272" height="64" rx="6" fill="#f5f5f5"/><rect x="644" y="192" width="272" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="780.0" y="221.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Контроллер 2</text>
+<text x="780.0" y="238.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ПОЛУЧАЕТ ПОРТ B</text>
+
+<text x="20" y="324" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Общая схема двухпортового подключения: у каждого контроллера свой путь к накопителю.</text>
+<text x="20" y="342" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Разводка линий внутри TATLIN.AFA публично не описана.</text>
+</svg>
+<!-- /DIAGRAM:08-drives-1 -->
+          </div>
+          <figcaption>Общая схема двухпортового подключения: накопитель делит четыре линии на два порта по x2, бэкплейн ведёт порт A к одному контроллеру, порт B — к другому.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="18,38,244,260"><strong>Отсек.</strong> Один из 24 передних отсеков 2,5 дюйма. Накопитель стоит в салазках и меняется горячей заменой: его вынимают из работающей СХД, а номер и индикатор над отсеком помогают найти нужный.</li>
+            <li data-box="598,38,344,260"><strong>Контроллеры хранения.</strong> Требование презентации TATLIN.AFA — «Все диски доступны обоим контроллерам» (слайд 17). Двухпортовый накопитель — одно из решений: если откажет один контроллер или один порт, второй сохраняет доступ к данным.</li>
+            <li data-box="42,94,196,172"><strong>Накопитель NVMe.</strong> Двухпортовый, как Kioxia CM7-R: он работает либо как одно подключение PCIe Gen5 x4, либо как два независимых по x2. Производитель описывает его как конструкцию для систем высокой доступности.</li>
+            <li data-box="322,94,216,172"><strong>Бэкплейн.</strong> Печатная плата за рядом отсеков: спереди в её разъёмы вставляются накопители, сзади подключаются контроллеры. Задвигая накопитель в отсек, техник вставляет его разъём в разъём бэкплейна.</li>
+            <li data-box="240,110,84,32"><strong>Порт A.</strong> Половина линий накопителя, две из четырёх. Через бэкплейн она уходит к первому контроллеру.</li>
+            <li data-box="240,198,84,32"><strong>Порт B.</strong> Вторая пара линий, независимая от первой. Через бэкплейн она ведёт ко второму контроллеру.</li>
+            <li data-box="540,110,104,32"><strong>Путь к контроллеру 1.</strong> Бэкплейн передаёт линии порта A дальше, к контроллеру. Как именно разведены линии внутри TATLIN.AFA, публично не описано.</li>
+            <li data-box="540,198,104,32"><strong>Путь к контроллеру 2.</strong> Собственный путь второго контроллера к тому же накопителю: отказ первого пути его не затрагивает.</li>
+            <li data-box="642,102,276,68"><strong>Контроллер 1.</strong> Обращается к накопителю через порт A, по своим линиям, не завися от второго контроллера.</li>
+            <li data-box="642,190,276,68"><strong>Контроллер 2.</strong> Обращается к тому же накопителю через порт B. Если контроллер 1 выйдет из строя, данные остаются доступны через этот путь.</li>
+          </ul>
+        </figure>
+
+        <p>Схема показывает общий принцип, а не разводку TATLIN.AFA; для TATLIN.AFA YADRO указывает, что все накопители доступны обоим контроллерам.</p>
+
+        <h2>Сколько можно записать: DWPD</h2>
+        <h3>Ресурс записи в одной цифре</h3>
+        <p>Износ флеш-памяти производители переводят в гарантийное обещание. <strong>DWPD</strong> (drive writes per day) — сколько раз в сутки можно перезаписать весь объём накопителя каждый день в течение гарантийного срока (Kioxia). Тот же ресурс указывают и в TBW (terabytes written) — общем объёме записи за срок гарантии, и одно переводится в другое формулой из того же документа Kioxia:</p>
+        <p>TBW = DWPD × ёмкость в ТБ × срок гарантии в годах × 365.</p>
+        <p>Для накопителя из карточки банка при сроке гарантии 5 лет, как у Kioxia CM7-R, получается 3,84 ТБ × 1 DWPD × 5 × 365 = 7 008 ТБ, то есть около 7 ПБ за жизнь. Проверка по реальной спецификации сходится до терабайта: у Micron 9550 PRO на 3840 ГБ с 1 DWPD указан ресурс 7 008 ТБ. В пересчёте на секунды один DWPD для такого накопителя — это 3,84 ТБ в сутки, или около 44 МБ/с непрерывной записи круглые сутки пять лет подряд.</p>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Ресурс зависит от того, как пишут. Для того же Micron 9550 PRO на 3840 ГБ спецификация даёт 7 008 ТБ при случайной записи блоками по 4 КБ и 29 400 ТБ при последовательной записи блоками по 128 КБ. В DWPD производитель закладывает худший, случайный вариант, а для базы данных с мелкими записями ближе именно он.</p>
+        </div>
+
+        <h3>Ряды 1 и 3 DWPD</h3>
+        <p>У Micron 9550, как и в списке TATLIN.AFA ниже, два ряда: на 1 DWPD и на 3 DWPD, причём у второго ёмкости меньше. У Micron это 3,84 / 7,68 / 15,36 / 30,72 ТБ против 3,2 / 6,4 / 12,8 / 25,6 ТБ. Один из способов поднять стойкость — резерв: производитель оставляет часть флеш-памяти недоступной пользователю (over-provisioning), чтобы повысить ресурс и производительность накопителя (Kioxia); этот резерв SSD использует для выравнивания износа и других фоновых служебных операций, и допустимый DWPD растёт вместе с его долей (Samsung). В итоге накопитель 3,2 ТБ на 3 DWPD выдерживает 17 520 ТБ записи — в два с половиной раза больше, чем 3,84 ТБ на 1 DWPD, хотя хранит меньше.</p>
+        <figure class="widget" data-kind="bars">
+          <figcaption>Ресурс записи за 5 лет гарантии у трёх накопителей: наведите на строку или выберите её, чтобы увидеть расчёт по формуле TBW</figcaption>
+          <table>
+            <thead><tr><th>Накопитель</th><th>Ресурс записи, ТБ</th></tr></thead>
+            <tbody>
+              <tr data-detail="3,84 × 1 × 5 × 365 = 7 008 ТБ; столько же указано у Micron 9550 PRO на 3840 ГБ"><th scope="row">3,84 ТБ, 1 DWPD</th><td>7 008</td></tr>
+              <tr data-detail="3,2 × 3 × 5 × 365 = 17 520 ТБ"><th scope="row">3,2 ТБ, 3 DWPD</th><td>17 520</td></tr>
+              <tr data-detail="30,72 × 1 × 5 × 365 = 56 064 ТБ"><th scope="row">30,72 ТБ, 1 DWPD</th><td>56 064</td></tr>
+            </tbody>
+          </table>
+        </figure>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Сравнивать накопители по DWPD без учёта ёмкости. DWPD зависит от размера накопителя, а TBW нет (<a href="https://techcommunity.microsoft.com/t5/Storage-at-Microsoft/Understanding-SSD-endurance-drive-writes-per-day-DWPD-terabytes/ba-p/426024">Microsoft, Understanding SSD endurance</a>). Накопитель 30,72 ТБ на 1 DWPD выдерживает 56 064 ТБ записи, втрое больше, чем 3,2 ТБ на 3 DWPD. Когда решают, хватит ли ресурса, переводят DWPD в терабайты в сутки и сравнивают с тем, сколько собирается писать система.</p>
+        </div>
+
+        <h2>Накопители TATLIN.AFA в карточке инсталляции</h2>
+        <h3>Что значит All-NVMe</h3>
+        <p>YADRO называет TATLIN.AFA первой в России All-NVMe системой хранения старшего уровня (презентация, слайд 9) и пишет «100% NVMe» (слайд 22). Это значит, что в системе нет ни HDD, ни SSD с интерфейсами SATA и SAS: все накопители — NVMe SSD, подключённые к контроллерам по PCIe. Причину YADRO называет в даташите (с. 1): NVMe позволяет «распараллеливать операции ввода-вывода», и с этим связан прирост производительности на 40–50 % относительно других систем TATLIN по внутреннему тестированию YADRO. Из этой главы видно, откуда берётся параллельность: тысячи очередей команд по одной на ядро и задержка накопителя в десятки микросекунд вместо миллисекунд HDD. Строка «End-to-end NVMe» в даташите расшифрована как «от накопителей до протоколов доступа»: NVMe используется не только между контроллерами и накопителями, но и в протоколе, по которому к СХД обращаются хосты.</p>
+        <p>По даташиту (с. 1–2 и 6) у шасси 24 отсека SFF 2,5 дюйма под накопители U.2/U.3 с PCIe Gen5, накопители подключаются по PCIe Gen4/Gen5, их можно поставить от 12 до 24. Поддерживаются два ряда:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Ряд</th><th>Ёмкости по даташиту</th><th>Формфактор</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">NVMe SSD 1 DWPD</th><td>1,92; 3,84; 7,68; 15,3; 30 ТБ</td><td>2,5 дюйма, U.2/U.3</td></tr>
+              <tr><th scope="row">NVMe SSD 3 DWPD</th><td>3,2; 6,4; 12,8; 25,6 ТБ</td><td>2,5 дюйма, U.2/U.3</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Две старшие позиции первого ряда, 15,3 и 30 ТБ, — это округлённые 15,36 и 30,72 ТБ (так они записаны на слайде 25 презентации), те же ступени, что у Micron 9550 и Kioxia CM7-R. Максимальная ёмкость шасси, 720 ТБ, получается как 24 × 30 ТБ.</p>
+
+        <h3>Новые строки карточки</h3>
+        <p>В карточке инсталляции банка (в последний раз она обновлялась в главе 7, где появились порты) появились строки о накопителях:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Накопители</td><td>24 × NVMe SSD U.2, 3,84 ТБ</td><td>Все 24 отсека заняты; суммарно 92,16 ТБ на накопителях при 20 ТБ под базу — запас на защиту данных и рост</td></tr>
+              <tr><td>Ресурс записи</td><td>1 DWPD, ≈7 008 ТБ на накопитель за 5 лет</td><td>Все 24 накопителя вместе выдерживают 92,16 ТБ записи в сутки, около 1,07 ГБ/с в среднем круглые сутки</td></tr>
+              <tr><td>Подключение</td><td>NVMe по PCIe Gen4/Gen5 через бэкплейн, горячая замена</td><td>Задержка серверного NVMe SSD — десятки микросекунд (Micron 9550 — 60 мкс), а не миллисекунды HDD; накопители стоят в салазках и вынимаются спереди</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Почему банку хватает 1 DWPD, видно из второй строки. Требование главы 1 — 1,6 ГБ/с, но это пик в час платежей, а ресурс расходуется по среднему за сутки. Пока средний поток записи за сутки, вместе с записями, которые СХД делает сама для защиты данных, остаётся ниже 1,07 ГБ/с, накопители проработают гарантийный срок. Если окажется больше, тот же набор отсеков заполняют накопителями ряда 3 DWPD.</p>
+
+        <h2>Итоги главы</h2>
+        <p>Накопитель определяет потолок задержки и IOPS всей системы, и разница между типами — в порядках величины. HDD ждёт, пока повернётся пластина и переместится головка, поэтому отвечает за миллисекунды и выдаёт около 170 IOPS; SSD на флеш-памяти NAND отвечает за десятки микросекунд и выдаёт миллионы IOPS, но изнашивается от записи. Чтобы SSD показал эти миллионы, нужен интерфейс NVMe: тысячи глубоких очередей команд по одной на ядро вместо единственной очереди SATA или SAS. Поэтому TATLIN.AFA построена как All-NVMe.</p>
+        <p>Строку спецификации накопителя теперь можно разобрать по частям. «U.2» или «U.3» — корпус 2,5 дюйма с разъёмом SFF-8639, M.2 — плата для системных накопителей, E1.S и E3.S — новые формфакторы EDSFF. DWPD переводится в терабайты формулой TBW = DWPD × ёмкость × годы × 365, и сравнивать накопители нужно по TBW, а не по DWPD. За отсеками стоит бэкплейн, через который накопитель получает линии и питание и меняется горячей заменой, а двухпортовый накопитель даёт каждому из двух контроллеров собственный путь к данным.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Накопители хранят данные и без питания, но в цепочке от сервера банка до NAND есть участок, где данные живут только пока есть ток: в кэш-памяти СХД, куда запись попадает раньше, чем на накопители. Отсюда вопрос, без которого картина железа неполна: как СХД питается, что происходит при пропадании питания в стойке и как система защищает то, что ещё не дошло до накопителей. Об этом следующая глава.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1: End-to-end NVMe, распараллеливание операций ввода-вывода, 24 отсека U.2/U.3 PCIe Gen5; с. 2: 12/24 накопителя, 720 ТБ, интерфейс PCIe Gen4/Gen5, ряды 1 и 3 DWPD с ёмкостями; с. 6: 24 отсека SFF 2,5".</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 9: All-NVMe; слайд 10: лицевая сторона с отсеками; слайд 14: горячая замена ключевых компонентов, расширение «на ходу»; слайд 17: все диски доступны обоим контроллерам, резервирование и горячая замена системных накопителей; слайд 18: hot plug; слайд 22: 100% NVMe; слайд 25: таблица накопителей.</li>
+          <li><a href="https://nvmexpress.org/wp-content/uploads/NVMe_Overview.pdf">NVM Express Overview</a> — NVMe создан для энергонезависимой памяти; очереди SATA (32 команды) и SAS (256) против 64K очередей по 64K команд на ядро; меньше половины инструкций на запрос; потолок SATA 200 000 IOPS; U.2 как бывший SFF-8639.</li>
+          <li><a href="https://www.seagate.com/content/dam/seagate/assets/support/internal-hard-drive/enterprise-hard-drives/exos/exos-ds2046.1-2512-en_us_V2_en_IN.pdf">Даташит Seagate Exos</a> — 7200 об/мин, средняя задержка 4,16 мс, ≈170 IOPS на случайном чтении 4 КБ, 285 МБ/с, SATA 6 Гбит/с с одним портом и SAS 12 Гбит/с с двумя, Hot-Plug Support, 3 ТБ на пластину.</li>
+          <li><a href="https://www.micron.com/content/dam/micron/global/public/products/data-sheet/ssd/9550-nvme-ssd-tech-prod-spec.pdf">Micron 9550 SSD Technical Product Specification</a> — задержка чтения 60 мкс, 3 300 000 IOPS, ряды PRO (1 DWPD) и MAX (3 DWPD), таблица TBW, формфакторы U.2 (SFF-8639), E1.S (SFF-TA-1006), E3.S (SFF-TA-1008) с размерами, hot-plug.</li>
+          <li><a href="https://americas.kioxia.com/en-us/business/ssd/enterprise-ssd/cm7-r.html">Kioxia CM7-R</a> — PCIe Gen5 «single x4, dual x2», двухпортовая конструкция, U.3 (SFF-TA-1001), 1 DWPD, гарантия 5 лет.</li>
+          <li><a href="https://americas.kioxia.com/content/dam/kioxia/en-us/business/memory/asset/KIOXIA-SSD-NAND-Endurance-Tech-Brief.pdf">Kioxia, How Does Endurance Work in SSDs?</a> — NAND в SSD, износ ячейки циклами записи и стирания, определения DWPD и TBW, формула перевода, over-provisioning.</li>
+          <li><a href="https://download.semiconductor.samsung.com/resources/white-paper/S190311-SAMSUNG-Memory-Over-Provisioning-White-paper_10129514043122.pdf">Samsung, Over-Provisioning White Paper</a> — выравнивание износа, резерв флеш-памяти и рост допустимого DWPD с ростом резерва.</li>
+          <li><a href="https://techcommunity.microsoft.com/t5/Storage-at-Microsoft/Understanding-SSD-endurance-drive-writes-per-day-DWPD-terabytes/ba-p/426024">Microsoft, Understanding SSD endurance: DWPD and TBW</a> — DWPD зависит от размера накопителя, TBW нет; оба считаются по гарантийному сроку.</li>
+          <li><a href="https://www.storagereview.com/news/evolving-storage-with-sff-ta-1001-u-3-universal-drive-bays">StorageReview, Evolving Storage with SFF-TA-1001 U.3 Universal Drive Bays</a> — U.3 как SFF-TA-1001, tri-mode отсек для NVMe/SAS/SATA, ограничение U.2, совместимость U.3 с U.2.</li>
+          <li><a href="https://lenovopress.lenovo.com/lp0769-thinksystem-m2-drives-adapters">Lenovo Press, ThinkSystem M.2 Drives and Adapters</a> — M.2 как загрузочный формфактор, размер 2280, пара накопителей с копиями, горячая замена M.2 в части серверов.</li>
+          <li><a href="https://americas.kioxia.com/en-ca/business/ssd/solution/edsff.html">Kioxia, EDSFF</a> — что такое EDSFF, разъём под PCIe 5.0 и 6.0, E3 до 16 линий и 70 Вт против 25 Вт у 2,5" SFF-8639; иллюстрации M.2 → E1.S и 2,5" → E3.S.</li>
+          <li><a href="https://pcper.com/2019/04/intel-launches-dual-port-optane-dc-d4800x-enterprise-ssd-high-availability-workloads/">PC Perspective: Intel Launches Dual Port Optane DC D4800X</a> — как работает двухпортовый накопитель: каждый порт к своему контроллеру, по x2 линии, доступ сохраняется при отказе одного пути.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

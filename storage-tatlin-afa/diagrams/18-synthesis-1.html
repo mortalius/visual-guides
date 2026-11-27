@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Путь одной записи 8 КБ через TATLIN.AFA</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1320px; width: 100%; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 1280px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Data flow · глава 18</p>
+    <h1>Путь одной записи 8 КБ через TATLIN.AFA</h1>
+    <div class="diagram-container">
+<svg viewBox="0 0 1280 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="18-synthesis-1-title 18-synthesis-1-desc">
+<title id="18-synthesis-1-title">Путь одной записи 8 КБ через TATLIN.AFA</title>
+<desc id="18-synthesis-1-desc">Запись транзакции от СУБД на db-proc-01 проходит файловую систему, multipath, HBA, FC-сеть, карту FC, PCIe, ядро и кэш верхнего контроллера, получает подтверждение из кэша (копия в кэш второго контроллера — общий принцип двухконтроллерных СХД), а позже при сливе кэша уходит через компрессию, косвенную адресацию и T-RAID 14+2 на накопители NVMe и во флеш-память NAND.</desc>
+<defs>
+<marker id="18-synthesis-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="18-synthesis-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="40" width="216" height="496" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="36" y="44" width="38.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="55.4" y="53" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ХОСТ</text>
+<rect x="256" y="40" width="200" height="496" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="268" y="44" width="38.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="287.4" y="53" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">СЕТЬ</text>
+<rect x="472" y="40" width="544" height="496" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="484" y="44" width="119.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="543.7" y="53" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">КОНТРОЛЛЕРЫ A И B</text>
+<rect x="1032" y="40" width="224" height="496" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="1044" y="44" width="76.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="1082.0" y="53" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">НАКОПИТЕЛИ</text>
+<path d="M 132,128 V 164" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 132,224 V 260" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 132,320 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 216,380 H 268" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 104,416 V 468 Q 104,476 112,476 H 268" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 444,380 H 500" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 592,356 V 324" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 592,260 V 228" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 592,164 V 132" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 680,88 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 500,104 H 220" fill="none" stroke="#eb6c36" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#18-synthesis-1-arrow-accent)"/>
+<path d="M 680,116 H 740 Q 748,116 748,124 V 188 Q 748,196 756,196 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 904,228 V 260" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 992,292 H 1052" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<path d="M 1144,324 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#18-synthesis-1-arrow)"/>
+<rect x="317.6" y="82" width="84.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="360" y="91" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ПОДТВЕРЖДЕНИЕ</text>
+<rect x="706.4" y="66" width="79.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="746" y="75" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ИНТЕРКОННЕКТ</text>
+<rect x="665.2" y="148" width="73.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="702" y="157" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ПОЗЖЕ: СЛИВ</text>
+<rect x="40" y="68" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="68" width="184" height="60" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="76" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="55.5" y="85" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1</text>
+<text x="132.0" y="105" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">СУБД</text>
+<text x="132.0" y="119" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01: запись 8 КБ</text>
+<rect x="40" y="164" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="164" width="184" height="60" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="172" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="55.5" y="181" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2</text>
+<text x="132.0" y="201" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Файловая система</text>
+<text x="132.0" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">на томе 20 ТБ (LUN)</text>
+<rect x="40" y="260" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="260" width="184" height="60" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="268" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="55.5" y="277" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3</text>
+<text x="132.0" y="297" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Multipath</text>
+<text x="132.0" y="311" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">выбирает 1 из 4 путей</text>
+<rect x="40" y="356" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="356" width="184" height="60" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="364" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="55.5" y="373" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4</text>
+<text x="132.0" y="393" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">HBA</text>
+<text x="132.0" y="407" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">порт FC 32 Гбит/с</text>
+<rect x="268" y="350" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="268" y="350" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="276" y="358" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="283.5" y="367" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5</text>
+<text x="356.0" y="387" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FC fabric A</text>
+<text x="356.0" y="401" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">коммутатор сети A</text>
+<rect x="268" y="446" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="268" y="446" width="176" height="60" rx="6" fill="#ffffff" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="276" y="454" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="283.5" y="463" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5</text>
+<text x="356.0" y="483" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FC fabric B</text>
+<text x="356.0" y="497" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">запасные пути</text>
+<rect x="500" y="356" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="356" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="508" y="364" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="515.5" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6</text>
+<text x="592.0" y="393" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карта FC</text>
+<text x="592.0" y="407" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">frontend, слот PCIe</text>
+<rect x="500" y="260" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="260" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="508" y="268" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="515.5" y="277" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">7</text>
+<text x="592.0" y="297" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PCIe Gen5</text>
+<text x="592.0" y="311" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">линии к процессору</text>
+<rect x="500" y="164" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="164" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="508" y="172" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="515.5" y="181" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">8</text>
+<text x="592.0" y="201" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро CPU</text>
+<text x="592.0" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">очередь запросов</text>
+<rect x="500" y="68" width="180" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="68" width="180" height="60" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+<rect x="508" y="76" width="15.0" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+<text x="515.5" y="85" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">9</text>
+<text x="590.0" y="105" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Кэш-память СХД</text>
+<text x="590.0" y="119" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">DDR5, write-back</text>
+<rect x="812" y="68" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="812" y="68" width="184" height="60" rx="6" fill="#ffffff" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="820" y="76" width="20.0" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="830.0" y="85" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">10</text>
+<text x="904.0" y="105" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Кэш контроллера B</text>
+<text x="904.0" y="119" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">копия: общий принцип</text>
+<rect x="812" y="164" width="184" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="812" y="164" width="184" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="820" y="172" width="20.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="830.0" y="181" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">12</text>
+<text x="904.0" y="201" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Компрессия</text>
+<text x="904.0" y="215" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">LZ4 · карта адресов</text>
+<rect x="812" y="260" width="184" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="812" y="260" width="184" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="820" y="268" width="20.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="830.0" y="277" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">13</text>
+<text x="904.0" y="297" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">T-RAID 14+2</text>
+<text x="904.0" y="311" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">страйп на 16 SSD</text>
+<rect x="1052" y="260" width="184" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="1052" y="260" width="184" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="1060" y="268" width="20.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="1070.0" y="277" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">14</text>
+<text x="1144.0" y="297" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">NVMe SSD U.2</text>
+<text x="1144.0" y="311" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">24 шт., 3,84 ТБ</text>
+<rect x="1052" y="356" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="1052" y="356" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="1060" y="364" width="20.0" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="1070.0" y="373" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">15</text>
+<text x="1144.0" y="393" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Флеш-память NAND</text>
+<text x="1144.0" y="407" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">ячейки внутри SSD</text>
+<line x1="24" y1="556" x2="1256" y2="556" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<line x1="40" y1="580" x2="72" y2="580" stroke="#4f5d75" stroke-width="1.2"/>
+<text x="80" y="583" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">путь данных записи</text>
+<line x1="260" y1="580" x2="292" y2="580" stroke="#eb6c36" stroke-width="1.6" stroke-dasharray="5,4"/>
+<text x="300" y="583" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">шаг 11: ответ хосту из кэша</text>
+<line x1="520" y1="580" x2="552" y2="580" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4"/>
+<text x="560" y="583" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">общий принцип или запасной путь, а не основной поток TATLIN</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

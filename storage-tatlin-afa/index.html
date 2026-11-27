@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Как устроена СХД: TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body>
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="index">
+        <p class="eyebrow">Курс</p>
+        <h1>Как устроена СХД: от железа до софта на примере TATLIN.AFA</h1>
+        <p class="meta"><strong>Цель:</strong> понимать, из чего состоит система хранения данных, что делает каждый компонент железа и софта и что от него зависит для пользователя; свободно ориентироваться в терминах на рабочих встречах.</p>
+        <p class="meta"><strong>Уровень:</strong> менеджер без технической подготовки в ИТ · <strong>Время:</strong> ~5 ч · <strong>Обновлено:</strong> 2026-11-26</p>
+
+        <h2>Главы</h2>
+        <!-- Таблица строится скриптом из assets/course-data.js -->
+        <div id="lesson-table"><noscript><p>Для оглавления с прогрессом включите JavaScript. Уроки открываются по порядку: <a href="01-storage-basics.html">глава 1</a>.</p></noscript></div>
+
+        <div class="callout note">
+          <p class="callout-title">Примечание</p>
+          <p>Курс опирается на даташит TATLIN.AFA v3.8 (02.11.2026) и презентацию продукта; характеристики в них целевые и могут меняться. Полки S24N запланированы в v5.0. Внутренние названия команды (manbat, manfab, RQ balancer) публично не описаны — в курсе они отмечены, их точное значение уточняйте у коллег.</p>
+        </div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

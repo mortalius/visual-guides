@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 5. PCIe: дороги внутри контроллера — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="05-pcie">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 5 · ~15 мин</p>
+          <h1>PCIe: дороги внутри контроллера</h1>
+          <p class="meta">Предыдущая: <a href="04-memory-cache.html">глава 4</a> · Следующая: <a href="06-card-form-factors.html">глава 6</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>прочитать запись «PCIe Gen5 x16» и назвать, сколько гигабайт в секунду проходит по такому подключению в каждую сторону;</li>
+              <li>проверить, хватит ли слоту пропускной способности для адаптера на 2 × 100 Гбит/с;</li>
+              <li>объяснить, почему линии PCIe у процессора — это бюджет, который делят между адаптерами и накопителями;</li>
+              <li>сказать, с какой скоростью работает накопитель Gen4 в отсеке Gen5.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>В прошлых главах в контроллере появились процессоры и терабайт памяти, но данные приходят в контроллер не из памяти. Они приходят по сети через адаптеры ввода-вывода — платы с внешними разъёмами, которые вставляются в слоты в задней части шасси, — и уходят на накопители в передних отсеках. Между этими устройствами и процессором нужен канал связи, и его скорость ограничивает всё, что СХД может отдать пользователю: какой бы быстрый ни был процессор, гигабайты в секунду не превысят того, что пропускает подключение.</p>
+        <p>На созвонах этот канал звучит как «Gen5», «x16», «нам не хватает линий». В даташите TATLIN.AFA она записана двумя строками: слоты для адаптеров «PCIe Gen 5 x16» и интерфейс накопителей «PCIe Gen4/Gen5». Глава объясняет, что стоит за каждым словом в этих строках и как из них получить конкретное число.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Процессор (CPU) выполняет всю работу контроллера и стоит в сокете на системной плате, а на одну плату контроллера TATLIN.AFA приходится два процессора (<a href="03-cpu.html">глава 3</a>). Пропускная способность — сколько данных проходит за секунду, в ГБ/с для данных и в Гбит/с для сетевых интерфейсов; один байт равен восьми битам (<a href="01-storage-basics.html">глава 1</a>).</p>
+        </div>
+
+        <h2>Шина и линии</h2>
+        <h3>Общий канал для всех устройств</h3>
+        <p>Процессору нужно обмениваться данными с множеством устройств: адаптерами, через которые приходят запросы хостов, и накопителями, где лежат данные. Для этого на системной плате проложена <strong>шина</strong>: общий канал связи, по которому процессор и подключённые к нему устройства передают друг другу данные. Шину удобно представлять дорогой: у неё есть число линий и скорость движения по каждой, и пропускная способность дороги равна их произведению.</p>
+        <p>В современных серверах и СХД такая шина — <strong>PCIe</strong> (PCI Express), стандарт подключения устройств к процессору, который ведёт консорциум производителей PCI-SIG. Её предшественница, шина PCI, на пике передавала 133 МБ/с, а одно подключение PCIe пятого поколения — в сотни раз больше (<a href="https://us.design-reuse.com/news/46222/32gt-s-pci-express-5-0-specification.html">пресс-релиз PCI-SIG о PCIe 5.0</a>).</p>
+
+        <h3>Что такое линия</h3>
+        <p><strong>Линия PCIe (lane)</strong> — это две пары проводников: одна передаёт сигнал, другая принимает (<a href="https://onlinedocs.microchip.com/oxy/GUID-E54C85EF-C33B-4E1E-A006-276B04B0FF9B-en-US-12/GUID-E88D0AFB-0234-47D7-AACB-671AAA0E2496.html">Microchip, PolarFire PCI Express User Guide</a>). Раз у передачи и приёма свои пары, линия работает в обе стороны одновременно: контроллер может записывать данные на накопитель и в ту же секунду читать с него, и одно направление не отнимает скорость у другого. Поэтому скорость PCIe всегда указывают либо «в каждую сторону», либо «в сумме в обе стороны», и это разные числа.</p>
+
+        <h3>Ширина подключения</h3>
+        <p>Одной линии мало для быстрого устройства, поэтому линии объединяют. <strong>Ширина подключения</strong> — число линий, собранных в одно подключение устройства, она записывается буквой x и числом: x1, x2, x4, x8, x16 (<a href="https://www.intel.com/content/www/us/en/gaming/resources/what-is-pcie-4-and-why-does-it-matter.html">Intel, What Are PCIe 4.0 and 5.0</a>). Скорость подключения растёт пропорционально ширине: x16 передаёт в 16 раз больше, чем x1 того же поколения. Ширину видно глазами: чем больше линий, тем длиннее слот и тем длиннее ряд контактов на краю платы адаптера.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/3/3e/PCI-E_%26_PCI_slots_on_DFI_LanParty_nF4_SLI-DR_20050531.jpg" alt="Фрагмент системной платы с пятью жёлтыми слотами разной длины, расположенными друг под другом" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: длина слота растёт с числом линий. Сверху вниз: слоты PCIe x4, x16, x1 и снова x16; самый нижний разъём — старая шина PCI, предшественница PCIe.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:PCI-E_%26_PCI_slots_on_DFI_LanParty_nF4_SLI-DR_20050531.jpg">Wikimedia Commons</a>, автор snickerdo, CC BY-SA 3.0</span></figcaption>
+        </figure>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/0/02/PCIe_x1_Anschluss_mit_millimetermass_IMGP2797_smial_wp.jpg/1280px-PCIe_x1_Anschluss_mit_millimetermass_IMGP2797_smial_wp.jpg" alt="Край платы с короткой гребёнкой позолоченных контактов, разделённой прорезью, под ней миллиметровая линейка" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: разъём x1 — после прорези всего несколько контактов.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:PCIe_x1_Anschluss_mit_millimetermass_IMGP2797_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/0/00/PCIe_x4_Anschluss_mit_millimetermass_IMGP2794_smial_wp.jpg/1280px-PCIe_x4_Anschluss_mit_millimetermass_IMGP2794_smial_wp.jpg" alt="Край зелёной платы с гребёнкой контактов, подписанных B1–B32, под ней линейка" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: разъём x4 — контакты пронумерованы до B32, ряд заметно длиннее.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:PCIe_x4_Anschluss_mit_millimetermass_IMGP2794_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/b/b5/PCIe_x16_Anschluss_mit_millimetermass_IMGP2848_smial_wp.jpg/1280px-PCIe_x16_Anschluss_mit_millimetermass_IMGP2848_smial_wp.jpg" alt="Край чёрной платы с длинной гребёнкой контактов во всю ширину кадра, под ней линейка" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: разъём x16 — самый длинный ряд контактов из трёх.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:PCIe_x16_Anschluss_mit_millimetermass_IMGP2848_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+          </figure>
+        </div>
+
+        <h2>Сколько данных проходит по линии</h2>
+        <h3>Поколения и гигатрансферы</h3>
+        <p><strong>Поколение PCIe</strong> — версия стандарта, которая задаёт скорость одной линии; в документации пишут «PCIe 5.0» или коротко «Gen5». Начиная с Gen3 каждое новое поколение удваивает скорость линии и при этом совместимо со всеми прежними (<a href="https://us.design-reuse.com/news/46222/32gt-s-pci-express-5-0-specification.html">PCI-SIG о PCIe 5.0</a>, <a href="https://www.cnx-software.com/2022/01/13/pcie-6-0-delivers-up-to-256-gb-s-for-big-data-applications/">PCI-SIG о PCIe 6.0</a>). Скорость линии указывают в GT/s, гигатрансферах в секунду: это число переносов сигнала до учёта кодирования, то есть теоретический потолок (<a href="https://www.intel.com/content/www/us/en/gaming/resources/what-is-pcie-4-and-why-does-it-matter.html">Intel</a>).</p>
+        <p>Чтобы из GT/s получить ГБ/с, нужно учесть кодирование. Поколения 3, 4 и 5 используют кодирование 128b/130b: из каждых 130 переданных битов 128 несут данные, а два служебные (<a href="https://www.synopsys.com/blogs/chip-design/pcie-gen1-speed-basics.html">Synopsys</a>). Отсюда формула для одной линии в одну сторону: GT/s × 128/130 ÷ 8 бит в байте. Для Gen5 это 32 × 128/130 ÷ 8 ≈ 3,94 ГБ/с. Gen6 кодирует данные по-новому, и PCI-SIG указывает для него 256 ГБ/с на x16 в сумме по двум направлениям, то есть около 128 ГБ/с в каждую сторону (<a href="https://www.cnx-software.com/2022/01/13/pcie-6-0-delivers-up-to-256-gb-s-for-big-data-applications/">PCI-SIG о PCIe 6.0</a>, <a href="https://docs.broadcom.com/doc/PEX90000-PB">Broadcom PEX90000</a>).</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Поколение</th><th>Скорость линии</th><th>x1, в каждую сторону</th><th>x4, в каждую сторону</th><th>x16, в каждую сторону</th></tr></thead>
+            <tbody>
+              <tr><td>Gen3 (PCIe 3.0)</td><td>8 GT/s</td><td>≈0,985 ГБ/с</td><td>≈3,94 ГБ/с</td><td>≈15,75 ГБ/с</td></tr>
+              <tr><td>Gen4 (PCIe 4.0)</td><td>16 GT/s</td><td>≈1,97 ГБ/с</td><td>≈7,88 ГБ/с</td><td>≈31,5 ГБ/с</td></tr>
+              <tr><td>Gen5 (PCIe 5.0)</td><td>32 GT/s</td><td>≈3,94 ГБ/с</td><td>≈15,75 ГБ/с</td><td>≈63 ГБ/с</td></tr>
+              <tr><td>Gen6 (PCIe 6.0)</td><td>64 GT/s</td><td>≈8 ГБ/с</td><td>≈32 ГБ/с</td><td>≈128 ГБ/с</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Числа для Gen3–Gen5 посчитаны по формуле выше и совпадают с таблицей Basler (984,6 МБ/с на линию Gen3, 1969 МБ/с на линию Gen4, <a href="https://docs.baslerweb.com/knowledge/transfer-speeds-explained-gigatransfers-per-second-gts">Basler</a>); для Gen6 это половина двунаправленной цифры PCI-SIG. Запись «PCIe Gen5 x16» теперь читается так: шестнадцать линий пятого поколения, около 63 ГБ/с в каждую сторону.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Пресс-релизы PCI-SIG называют для Gen5 x16 «до 128 ГБ/с», а для Gen6 x16 — «до 256 ГБ/с». Это сумма двух направлений. В том же релизе о PCIe 5.0 аналитик Insight 64 называет для Gen5 x16 64 ГБ/с — это одно направление. Сравнивая слот с адаптером или накопителем, берите скорость в одну сторону: адаптер принимает и отдаёт данные по разным парам проводников, и каждое направление подключения x16 ограничено своими ≈63 ГБ/с.</p>
+        </div>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Даже ≈63 ГБ/с — потолок после кодирования, а не полезные данные. Каждая порция данных идёт в пакете с заголовком и контрольной суммой, и они тоже занимают линию. В примере Synopsys подключение Gen3 x8 с потолком ≈7,88 ГБ/с при пакетах по 256 байт переносит около 7,2 ГБ/с данных. В этом примере заголовки съедают около 9 % табличного потолка.</p>
+        </div>
+
+        <h3>Хватит ли слота для адаптера</h3>
+        <p>Проверка сводится к переводу единиц: скорость устройства переводится в ГБ/с и сравнивается с потолком подключения в каждую сторону. Адаптер ввода-вывода с двумя разъёмами по 100 Гбит/с при полной загрузке пропускает 200 Гбит/с в каждую сторону, то есть 200 ÷ 8 = 25 ГБ/с, а адаптер на 2 × 200 Гбит/с — 50 ГБ/с.</p>
+        <p>С накопителями то же самое на четырёх линиях: накопитель, подключённый по PCIe, обычно занимает ширину x4. Например, у Kioxia CM7-R интерфейс PCIe 5.0 x4, а скорость последовательного чтения — до 14 000 МБ/с, то есть 14 ГБ/с (<a href="https://americas.kioxia.com/en-ca/business/ssd/enterprise-ssd/cm7-r.html">Kioxia CM7-R</a>).</p>
+        <figure class="widget" data-kind="bars">
+          <figcaption>Потолок подключения и потребность устройства, ГБ/с в каждую сторону: наведите на строку или выберите её</figcaption>
+          <table>
+            <thead><tr><th>Устройство и подключение</th><th>Потолок подключения</th><th>Нужно устройству</th></tr></thead>
+            <tbody>
+              <tr data-detail="адаптер занимает меньше половины слота"><th scope="row">Адаптер 2 × 100 Гбит/с в слоте Gen5 x16</th><td>≈63</td><td>25</td></tr>
+              <tr data-detail="слот справляется, но запас небольшой"><th scope="row">Адаптер 2 × 100 Гбит/с в слоте Gen4 x16</th><td>≈31,5</td><td>25</td></tr>
+              <tr data-detail="адаптер в слот уже не помещается"><th scope="row">Адаптер 2 × 200 Гбит/с в слоте Gen4 x16</th><td>≈31,5</td><td>50</td></tr>
+              <tr data-detail="накопитель загружает подключение почти целиком"><th scope="row">Kioxia CM7-R на Gen5 x4</th><td>≈15,75</td><td>14</td></tr>
+              <tr data-detail="накопитель упирается в потолок подключения"><th scope="row">Kioxia CM7-R на Gen4 x4</th><td>≈7,88</td><td>14</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <p>Если устройству нужно больше, чем даёт подключение, узким местом становится подключение: тот же накопитель Gen5 на подключении Gen4 x4 отдаёт не больше ≈7,88 ГБ/с.</p>
+
+        <h3>Разные поколения в одном подключении</h3>
+        <p>Устройство и слот при включении договариваются о параметрах: подключение поднимается на самой высокой скорости, которую поддерживают обе стороны (<a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.pci_server/topic/gen_support.html">QNX, PCI Express Gen4 and Gen5 support</a>), и с тем числом линий, которое есть у обеих (<a href="https://rog.asus.com/us/support/faq/1055579/">ASUS, PCIe Interface Operation Mode</a>). Поэтому накопитель Gen4 в отсеке Gen5 работает, но на скорости Gen4, а адаптер x8 в слоте x16 использует восемь линий из шестнадцати. Это объясняет запись в документах TATLIN.AFA: отсеки шасси рассчитаны на PCIe Gen5 (даташит, с. 1), а интерфейс накопителей указан как «PCIe Gen4/Gen5» (даташит, с. 2). Система принимает накопители обоих поколений, и каждый работает на своей скорости.</p>
+
+        <h2>Линии как бюджет</h2>
+        <h3>Сколько линий у процессора</h3>
+        <p>Линии PCIe выходят из процессора, и их число фиксировано моделью. У процессора Intel Xeon Platinum 8580 из пятого поколения Xeon Scalable — 80 линий PCIe 5.0 (<a href="https://www.intel.com/content/www/us/en/products/sku/237250/intel-xeon-platinum-8580-processor-300m-cache-2-00-ghz/specifications.html">Intel ARK</a>). Плата с двумя такими процессорами получает 160 линий, и все адаптеры и накопители, подключённые напрямую к процессорам, должны в них уложиться.</p>
+        <p>Линии не обязательно заканчиваются слотом на плате: внутри сервера их можно продолжить кабелем. Как выглядит один из таких кабельных разъёмов, видно на фото ниже.</p>
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/0/03/Oculink-male-connector.jpg/1280px-Oculink-male-connector.jpg" alt="Чёрный штекер кабеля крупным планом: пластиковый корпус с защёлкой сверху и выступающий металлический хвостовик с одним рядом мелких контактов внутри" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: так выглядит типичный штекер OCuLink — кабельного разъёма, по которому линии PCIe идут не по дорожкам платы, а по проводу. Узнаётся по узкому металлическому хвостовику с одним рядом мелких контактов внутри и чёрному пластиковому корпусу с защёлкой сверху: в отличие от края карты, контакты спрятаны внутри металлической рамки. Какие кабели стоят внутри контроллера TATLIN.AFA, в материалах YADRO не указано.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Oculink-male-connector.jpg">Wikimedia Commons</a>, автор Dmitriy Nosachev, CC BY-SA 4.0</span></figcaption>
+        </figure>
+        <p>Арифметика быстро упирается в этот потолок. Пусть у условного контроллера два таких процессора, пять слотов x16 и 24 накопителя, каждый из которых берёт все четыре линии напрямую от процессора. Слоты просят 5 × 16 = 80 линий, накопители — 24 × 4 = 96, вместе 176, а в запасе 160. Это иллюстрация арифметики, а не схема TATLIN.AFA: как разведены линии внутри её контроллера, публично не описано.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:05-pcie-1 -->
+<svg viewBox="0 0 960 376" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="05-pcie-1-title 05-pcie-1-desc" id="d-05-pcie-1-root">
+<title id="05-pcie-1-title">Бюджет линий PCIe условного контроллера</title>
+<desc id="05-pcie-1-desc">Два процессора дают по 80 линий PCIe 5.0, вместе 160; пять слотов x16 просят 80 линий, двадцать четыре накопителя по x4 — 96, итого 176, больше запаса.</desc>
+<defs>
+      <style>
+      #d-05-pcie-1-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-05-pcie-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-05-pcie-1-root .diagram-container { overflow-x: visible; }</style><marker id="d-05-pcie-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="284" height="268" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">ЗАПАС · ПРОЦЕССОРЫ</text>
+<rect x="352" y="40" width="588" height="120" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="364" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">СПРОС · 5 СЛОТОВ × X16 = 80 ЛИНИЙ</text>
+<rect x="352" y="188" width="588" height="120" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="364" y="208" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">СПРОС · 24 НАКОПИТЕЛЯ × X4 = 96 ЛИНИЙ</text>
+<line x1="96" y1="136" x2="96" y2="196" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-05-pcie-1-arrow)"/>
+<line x1="228" y1="136" x2="228" y2="196" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-05-pcie-1-arrow)"/>
+<path d="M 284 216 L 316 216 Q 324 216 324 208 L 324 120 Q 324 112 332 112 L 364 112" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-05-pcie-1-arrow)"/>
+<path d="M 284 248 L 316 248 Q 324 248 324 256 L 324 260 Q 324 268 332 268 L 364 268" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-05-pcie-1-arrow)"/>
+<rect x="40" y="80" width="112" height="56" rx="6" fill="#f5f5f5"/><rect x="40" y="80" width="112" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="96.0" y="105.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">CPU 1</text>
+<text x="96.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">80 линий Gen5</text>
+<rect x="172" y="80" width="112" height="56" rx="6" fill="#f5f5f5"/><rect x="172" y="80" width="112" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="228.0" y="105.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">CPU 2</text>
+<text x="228.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">80 линий Gen5</text>
+<rect x="40" y="200" width="244" height="64" rx="6" fill="#f5f5f5"/><rect x="40" y="200" width="244" height="64" rx="6" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="162.0" y="229.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Запас: 160 линий</text>
+<text x="162.0" y="246.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">2 × 80</text>
+<rect x="368" y="84" width="104" height="56" rx="6" fill="#f5f5f5"/><rect x="368" y="84" width="104" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="420.0" y="109.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Слот x16</text>
+<text x="420.0" y="126.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">16 линий</text>
+<rect x="480" y="84" width="104" height="56" rx="6" fill="#f5f5f5"/><rect x="480" y="84" width="104" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="532.0" y="109.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Слот x16</text>
+<text x="532.0" y="126.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">16 линий</text>
+<rect x="592" y="84" width="104" height="56" rx="6" fill="#f5f5f5"/><rect x="592" y="84" width="104" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="644.0" y="109.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Слот x16</text>
+<text x="644.0" y="126.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">16 линий</text>
+<rect x="704" y="84" width="104" height="56" rx="6" fill="#f5f5f5"/><rect x="704" y="84" width="104" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="756.0" y="109.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Слот x16</text>
+<text x="756.0" y="126.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">16 линий</text>
+<rect x="816" y="84" width="104" height="56" rx="6" fill="#f5f5f5"/><rect x="816" y="84" width="104" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="868.0" y="109.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Слот x16</text>
+<text x="868.0" y="126.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">16 линий</text>
+<rect x="368" y="240" width="176" height="56" rx="6" fill="#f5f5f5"/><rect x="368" y="240" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="456.0" y="265.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Накопители 1–8</text>
+<text x="456.0" y="282.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">8 × x4 = 32 линии</text>
+<rect x="560" y="240" width="176" height="56" rx="6" fill="#f5f5f5"/><rect x="560" y="240" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="648.0" y="265.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Накопители 9–16</text>
+<text x="648.0" y="282.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">8 × x4 = 32 линии</text>
+<rect x="752" y="240" width="176" height="56" rx="6" fill="#f5f5f5"/><rect x="752" y="240" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="840.0" y="265.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Накопители 17–24</text>
+<text x="840.0" y="282.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">8 × x4 = 32 линии</text>
+<text x="20" y="340" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Спрос 80 + 96 = 176 линий больше запаса 160 — если каждый накопитель берёт все четыре линии напрямую от процессора.</text>
+<text x="20" y="358" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Условный контроллер для иллюстрации арифметики; внутренняя разводка TATLIN.AFA публично не описана.</text>
+</svg>
+<!-- /DIAGRAM:05-pcie-1 -->
+          </div>
+          <figcaption>Запас и спрос линий у условного двухпроцессорного контроллера: 160 линий против 176, если каждый накопитель подключён на x4 напрямую.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="20,40,284,268"><strong>Запас линий.</strong> Линии PCIe выходят из процессора, и их число фиксировано моделью. Все адаптеры и накопители, подключённые напрямую к процессорам, должны уложиться в этот запас.</li>
+            <li data-box="352,40,588,120"><strong>Спрос слотов.</strong> Пять слотов x16 просят 5 × 16 = 80 линий. У каждого контроллера TATLIN.AFA тоже пять слотов, все PCIe Gen5 x16, но этот контроллер условный: он иллюстрирует арифметику, а не разводку TATLIN.AFA.</li>
+            <li data-box="352,188,588,120"><strong>Спрос накопителей.</strong> 24 накопителя, каждый из которых берёт все четыре линии напрямую от процессора, просят 24 × 4 = 96 линий. Вместе со слотами выходит 176 линий, больше запаса в 160.</li>
+            <li data-box="38,78,116,60"><strong>CPU 1.</strong> Intel Xeon Platinum 8580 из пятого поколения Xeon Scalable: по Intel ARK у него 80 линий PCIe 5.0. Каждая линия Gen5 даёт около 3,94 ГБ/с в каждую сторону.</li>
+            <li data-box="170,78,116,60"><strong>CPU 2.</strong> Второй процессор платы приносит ещё 80 линий. Линии — ресурс процессора, такой же ограниченный, как ядра, поэтому лишний слот или десяток отсеков нельзя добавить «просто так».</li>
+            <li data-box="38,198,248,68"><strong>Запас: 160 линий.</strong> Плата с двумя Xeon Platinum 8580 получает 2 × 80 = 160 линий. Когда на обсуждении конфигурации звучит «не хватает линий», речь именно об этом бюджете.</li>
+            <li data-box="366,82,108,60"><strong>Слот x16.</strong> Шестнадцать линий Gen5 дают около 63 ГБ/с в каждую сторону. Адаптер на 2 × 100 Гбит/с при полной загрузке пропускает 25 ГБ/с и занимает меньше половины слота.</li>
+            <li data-box="478,82,108,60"><strong>Слот, который делит линии.</strong> Первый способ свести бюджет — отдавать одни и те же линии разным разъёмам. На одной из плат ASUS слот x16 переходит в режим x8, когда заняты разъёмы для накопителей.</li>
+            <li data-box="590,82,108,60"><strong>Адаптер уже слота.</strong> Подключение поднимается с тем числом линий, которое есть у обеих сторон: адаптер x8 в слоте x16 использует восемь линий из шестнадцати. Со скоростью так же — работает поколение младшей из двух сторон.</li>
+            <li data-box="702,82,108,60"><strong>Слот против адаптера 2 × 200 Гбит/с.</strong> Такому адаптеру нужно 50 ГБ/с в каждую сторону. Слот Gen4 x16 даёт ≈31,5 ГБ/с и становится узким местом, а Gen5 x16 с его ≈63 ГБ/с его пропускает.</li>
+            <li data-box="814,82,108,60"><strong>Какую цифру брать для слота.</strong> Пресс-релизы PCI-SIG называют для Gen5 x16 «до 128 ГБ/с», но это сумма двух направлений. Сравнивая слот с адаптером, берите ≈63 ГБ/с в одну сторону: приём и передача идут по разным парам проводников.</li>
+            <li data-box="366,238,180,60"><strong>Накопители 1–8.</strong> Накопитель, подключённый по PCIe, обычно занимает ширину x4. Kioxia CM7-R с интерфейсом PCIe 5.0 x4 читает последовательно до 14 ГБ/с при потолке подключения ≈15,75 ГБ/с.</li>
+            <li data-box="558,238,180,60"><strong>Накопители 9–16.</strong> Накопитель Gen4 в отсеке Gen5 работает, но на скорости Gen4: до ≈7,88 ГБ/с на x4. Поэтому в даташите TATLIN.AFA отсеки рассчитаны на Gen5, а интерфейс накопителей записан как «PCIe Gen4/Gen5».</li>
+            <li data-box="750,238,180,60"><strong>Накопители 17–24.</strong> Второй способ свести бюджет — коммутатор PCIe, который принимает одно подключение от процессора и раздаёт его нескольким устройствам. Пропускной способности он не добавляет: накопители за ним делят ширину, которой он подключён к процессору.</li>
+          </ul>
+        </figure>
+
+        <h3>Как сводят бюджет</h3>
+        <p>Конструкторы платы решают эту задачу несколькими способами. Первый — делить линии между разъёмами: на одной из плат ASUS слот x16 переходит в режим x8, когда заняты разъёмы для накопителей, потому что они используют те же линии процессора (<a href="https://rog.asus.com/us/support/faq/1055579/">ASUS</a>). Второй — ставить коммутатор PCIe, микросхему, которая принимает одно подключение от процессора и раздаёт его на несколько устройств. Broadcom выпускает такие коммутаторы на 32–144 линии с подключениями шириной от x2 до x16 и пишет, что их ставят между процессорами, накопителями и адаптерами ввода-вывода (<a href="https://docs.broadcom.com/doc/PEX90000-PB">PEX90000 Product Brief</a>). Коммутатор не добавляет пропускной способности процессору: устройства за ним делят ту ширину, которой он подключён к процессору.</p>
+        <p>Для менеджера проекта из этого следует одно правило. Добавить в контроллер ещё один слот или ещё десяток отсеков нельзя «просто так»: каждый из них требует линий, а линии — ресурс процессора, такой же ограниченный, как ядра. Когда на обсуждении конфигурации звучит «не хватает линий», речь именно об этом бюджете.</p>
+
+        <h2>Шина в карточке инсталляции</h2>
+        <p>В TATLIN.AFA на каждом контроллере пять слотов для адаптеров ввода-вывода, все пять — PCIe Gen5 x16 (презентация, слайд 22). На тыльной стороне они подписаны SLOT 0 — SLOT 4.</p>
+
+        <figure class="photo">
+          <img src="images/afa-rear-ports.jpg" alt="Тыльная сторона TATLIN.AFA: слева два блока питания, справа два контроллера друг над другом с установленными адаптерами" loading="lazy">
+          <figcaption>На что смотреть: у верхнего контроллера два ряда слотов. В верхнем ряду SLOT 0 и SLOT 1 — широкие панели с четырьмя разъёмами, SLOT 2 — более узкая, с двумя. В нижнем ряду SLOT 3 и SLOT 4 — небольшие панели по обе стороны от центральной панели, по два разъёма, и разъёмы у них заметно крупнее. По презентации все пять слотов — PCIe Gen5 x16. Нижний контроллер установлен перевёрнутым, поэтому подписи на нём вверх ногами.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 23</span></figcaption>
+        </figure>
+
+        <p>В карточке инсталляции банка (в последний раз она обновлялась в <a href="04-memory-cache.html">главе 4</a>, где появилась память) появились строки о шине:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Шина внутри контроллера</td><td>PCIe Gen5</td><td>32 GT/s на линию, ≈3,94 ГБ/с в каждую сторону</td></tr>
+              <tr><td>Слоты для адаптеров ввода-вывода</td><td>PCIe Gen5 x16</td><td>≈63 ГБ/с в каждую сторону на слот: адаптер 2 × 100 Гбит/с (25 ГБ/с) занимает меньше половины</td></tr>
+              <tr><td>Интерфейс накопителей</td><td>PCIe Gen4/Gen5</td><td>Накопитель на x4 получает до ≈7,88 ГБ/с (Gen4) или ≈15,75 ГБ/с (Gen5) в каждую сторону</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Запись вида «PCIe Gen5 x16» теперь раскладывается на два множителя: поколение задаёт скорость одной линии (32 GT/s, около 3,94 ГБ/с в каждую сторону), а ширина — число линий. Перемножив, получаете потолок подключения, около 63 ГБ/с в каждую сторону, и сравниваете его с тем, что нужно устройству, предварительно переведя гигабиты в гигабайты. Цифры «128 ГБ/с» и «256 ГБ/с» из пресс-релизов — сумма двух направлений, и для такой проверки они не годятся.</p>
+        <p>Второе, что стоит унести, — линии принадлежат процессору и их конечное число. Адаптеры и накопители делят один бюджет, поэтому число слотов и отсеков в контроллере, их ширина и поколение — результат расчёта, а не произвольный выбор. Накопитель или адаптер старшего поколения в младшем слоте и наоборот работают на скорости младшего из двух.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Скорость и ширина слота ещё не говорят, какая плата в него физически встанет: у TATLIN.AFA панели слотов заметно разного размера (широкие SLOT 0 и SLOT 1, более узкий SLOT 2, небольшие SLOT 3 и SLOT 4), хотя все пять слотов — Gen5 x16. От того, какой высоты и формы плата и как она крепится, зависит, сколько их поместится в корпус высотой 2U. Этому посвящена <a href="06-card-form-factors.html">следующая глава</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1: отсеки U.2/U.3 PCIe Gen5; с. 2: интерфейс подключения накопителей PCIe Gen4/Gen5.</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 22: 5 слотов для адаптеров I/O, PCIe Gen 5 x16; слайд 23: вид сзади с подписями слотов.</li>
+          <li><a href="https://us.design-reuse.com/news/46222/32gt-s-pci-express-5-0-specification.html">PCI-SIG Achieves 32GT/s with New PCI Express 5.0 Specification</a> — пресс-релиз PCI-SIG: 32 GT/s, «до 128 ГБ/с» на x16, обратная совместимость, цитата о 64 ГБ/с и 133 МБ/с у PCI.</li>
+          <li><a href="https://www.cnx-software.com/2022/01/13/pcie-6-0-delivers-up-to-256-gb-s-for-big-data-applications/">PCI-SIG Releases PCIe 6.0 Specification (CNX Software)</a> — текст релиза PCIe 6.0: 64 GT/s, 256 ГБ/с на x16, совместимость со всеми прошлыми поколениями.</li>
+          <li><a href="https://docs.broadcom.com/doc/PEX90000-PB">Broadcom PEX90000 Product Brief</a> — коммутаторы PCIe: «256GB/s bidirectional» на порт x16, 32–144 линии, ширина портов x2–x16, подключение накопителей и адаптеров.</li>
+          <li><a href="https://onlinedocs.microchip.com/oxy/GUID-E54C85EF-C33B-4E1E-A006-276B04B0FF9B-en-US-12/GUID-E88D0AFB-0234-47D7-AACB-671AAA0E2496.html">Microchip PolarFire PCI Express User Guide, 1.1 Physical Layer Interface</a> — определение линии: пара на передачу и пара на приём.</li>
+          <li><a href="https://www.intel.com/content/www/us/en/gaming/resources/what-is-pcie-4-and-why-does-it-matter.html">Intel: What Are PCIe 4.0 and 5.0?</a> — 8/16/32 GT/s, ширины x1–x16, что такое GT/s, совместимость поколений.</li>
+          <li><a href="https://www.synopsys.com/blogs/chip-design/pcie-gen1-speed-basics.html">Synopsys: Understanding Bandwidth: Back to Basics</a> — кодирование 8b/10b и 128b/130b, накладные расходы пакетов, пример Gen3 x8.</li>
+          <li><a href="https://docs.baslerweb.com/knowledge/transfer-speeds-explained-gigatransfers-per-second-gts">Basler: Transfer Speeds Explained</a> — таблица МБ/с на x1 и x4 для Gen1–Gen4.</li>
+          <li><a href="https://www.intel.com/content/www/us/en/products/sku/237250/intel-xeon-platinum-8580-processor-300m-cache-2-00-ghz/specifications.html">Intel ARK: Xeon Platinum 8580</a> — PCI Express Revision 5.0, 80 линий.</li>
+          <li><a href="https://www.qnx.com/developers/docs/8.0/com.qnx.doc.pci_server/topic/gen_support.html">QNX: PCI Express Gen4 and Gen5 support</a> — подключение поднимается на наивысшей общей скорости.</li>
+          <li><a href="https://rog.asus.com/us/support/faq/1055579/">ASUS: PCIE Interface Operation Mode (Speed) Confirmation</a> — режим зависит от общих возможностей платы и устройства; пример слота x16, переходящего в x8.</li>
+          <li><a href="https://americas.kioxia.com/en-ca/business/ssd/enterprise-ssd/cm7-r.html">Kioxia CM7-R</a> — пример накопителя PCIe 5.0 x4 с чтением до 14 000 МБ/с.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

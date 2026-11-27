@@ -1,0 +1,69 @@
+/* THEME: swiss
+   Description: Swiss modernism — white page, black type, one signal red, Inter Tight with large tight headings.
+   Contract: see html-guide.md → «Темы». Load order on the page: course.css, then theme.css.
+   Original palette (no external source). Zero radii, no shadows, structure carried by type and thin rules.
+   Grid note: course.css owns layout, so the 8-of-12-column headline and giant chapter numbers from the concept
+   are NOT part of this theme (they would need course.css changes); only tokens are applied.
+   DERIVED values (≥ 4.5:1, checked by script): --link, --soft, all dark-mode colors. */
+@import url('https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+
+:root {
+  --paper: #ffffff;
+  --paper-2: #f2f2f2;
+  --ink: #111111;
+  --muted: #444444;
+  --soft: #767676;
+  --rule: rgba(17, 17, 17, 0.14);
+  --rule-solid: #c9c9c9;
+  --accent: #e4002b;
+  --accent-tint: rgba(228, 0, 43, 0.06);
+  --link: #c8001f;
+  --font-sans: 'Inter Tight', system-ui, sans-serif;
+  --font-serif: 'Inter Tight', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --code-bg: #161616;
+  --code-bar: #0e0e0e;
+  --code-ink: #ececec;
+  --code-muted: #8a8a8a;
+  --code-rule: #2b2b2b;
+  --code-hl: rgba(228, 0, 43, 0.22);
+
+  --accent-text: #c8001f;
+  --accent-2: #ff5a73;
+  --warn: #9a3b00;
+  --warn-tint: rgba(154, 59, 0, 0.08);
+  --heading-font: 'Inter Tight', system-ui, sans-serif;
+  --heading-weight: 600;
+  --heading-tracking: -0.025em;
+  --heading-color: #111111;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-ctrl: 0px;
+  --rule-style: solid;
+  --bar-width: 2px;
+  --shadow-card: none;
+  --shadow-hover: none;
+  --shadow-code: none;
+}
+:root[data-theme='dark'] {
+  --paper: #111111;
+  --paper-2: #1c1c1c;
+  --ink: #f5f5f5;
+  --muted: #bdbdbd;
+  --soft: #8c8c8c;
+  --rule: rgba(245, 245, 245, 0.14);
+  --rule-solid: rgba(189, 189, 189, 0.28);
+  --accent: #ff3b57;
+  --accent-tint: rgba(255, 59, 87, 0.1);
+  --link: #ff6b80;
+  --accent-text: #ff6b80;
+  --warn: #ffa066;
+  --warn-tint: rgba(255, 160, 102, 0.12);
+  --heading-color: #ffffff;
+}
+/* Diagrams are drawn in the light variant and always sit on this fixed light card. */
+:root {
+  --diagram-paper: #ffffff;
+  --diagram-border: #c9c9c9;
+}

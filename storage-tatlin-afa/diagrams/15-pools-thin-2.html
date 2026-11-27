@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Снапшот Redirect-on-Write: до и после записи</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+    body { font-family: var(--font-sans); background: var(--color-paper); color: var(--color-ink); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; color: var(--color-ink); margin-bottom: 1.5rem; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture delta · глава 15</p>
+    <h1>Снапшот Redirect-on-Write: до и после записи</h1>
+    <div class="diagram-container">
+<svg viewBox="0 0 960 344" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="15-pools-thin-2-title 15-pools-thin-2-desc">
+<title id="15-pools-thin-2-title">Снапшот Redirect-on-Write: до и после записи</title>
+<desc id="15-pools-thin-2-desc">До записи ресурс и снапшот указывают на одни и те же участки A и B; после перезаписи блока 1 новые данные ложатся в свободный участок C, карта ресурса указывает на C, а снапшот по-прежнему указывает на B, ничего не копируется.</desc>
+<defs>
+<marker id="15-pools-thin-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="15-pools-thin-2-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="15-pools-thin-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="15-pools-thin-2-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="32" width="448" height="264" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="36" y="36" width="66" height="12" rx="2" fill="#f5f5f5"/>
+<text x="69.2" y="45" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ДО ЗАПИСИ</text>
+<rect x="488" y="32" width="448" height="264" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<rect x="500" y="36" width="128" height="12" rx="2" fill="#f5f5f5"/>
+<text x="564.0" y="45" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ПОСЛЕ ЗАПИСИ БЛОКА 1</text>
+<path d="M 152,92 H 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow)"/>
+<path d="M 152,164 H 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow)"/>
+<path d="M 344,92 H 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow)"/>
+<path d="M 344,164 H 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow)"/>
+<path d="M 616,92 H 652" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow)"/>
+<path d="M 616,236 H 652" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow-accent)"/>
+<path d="M 808,92 H 772" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow)"/>
+<path d="M 808,164 H 772" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#15-pools-thin-2-arrow)"/>
+
+<rect x="40" y="64" width="112" height="200" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="64" width="112" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="48" y="72" width="41" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="68.6" y="81" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VOLUME</text>
+<text x="96.0" y="172.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ресурс</text>
+<text x="96.0" y="187.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">карта ресурса</text>
+<rect x="344" y="64" width="112" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="344" y="64" width="112" height="128" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="352" y="72" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="377.8" y="81" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SNAPSHOT</text>
+<text x="400.0" y="136.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Снапшот</text>
+<text x="400.0" y="151.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">своя карта</text>
+<rect x="192" y="64" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="64" width="112" height="56" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="200" y="72" width="31" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+<text x="215.4" y="81" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="248.0" y="100.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок A</text>
+<text x="248.0" y="115.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">блок 0</text>
+<rect x="192" y="136" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="136" width="112" height="56" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="200" y="144" width="31" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+<text x="215.4" y="153" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="248.0" y="172.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок B</text>
+<text x="248.0" y="187.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">блок 1</text>
+<rect x="192" y="208" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="208" width="112" height="56" rx="6" fill="#f5f5f5" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="200" y="216" width="31" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.40)" stroke-width="0.8"/>
+<text x="215.4" y="225" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FREE</text>
+<text x="248.0" y="244.0" fill="#7a8399" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок C</text>
+<text x="248.0" y="259.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">свободен</text>
+<rect x="504" y="64" width="112" height="200" rx="6" fill="#f5f5f5"/>
+<rect x="504" y="64" width="112" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="512" y="72" width="41" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="532.6" y="81" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VOLUME</text>
+<text x="560.0" y="172.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ресурс</text>
+<text x="560.0" y="187.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">карта ресурса</text>
+<rect x="808" y="64" width="112" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="808" y="64" width="112" height="128" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="816" y="72" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="841.8" y="81" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SNAPSHOT</text>
+<text x="864.0" y="136.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Снапшот</text>
+<text x="864.0" y="151.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">своя карта</text>
+<rect x="656" y="64" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="64" width="112" height="56" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="664" y="72" width="31" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+<text x="679.4" y="81" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="712.0" y="100.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок A</text>
+<text x="712.0" y="115.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">блок 0</text>
+<rect x="656" y="136" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="136" width="112" height="56" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="664" y="144" width="31" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+<text x="679.4" y="153" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="712.0" y="172.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок B</text>
+<text x="712.0" y="187.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">блок 1, старый</text>
+<rect x="656" y="208" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="208" width="112" height="56" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+<rect x="664" y="216" width="26" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+<text x="676.8" y="225" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NEW</text>
+<text x="712.0" y="244.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок C</text>
+<text x="712.0" y="259.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">блок 1, новый</text>
+<text x="480" y="324" fill="#4f5d75" font-size="11" font-family="'Geist', sans-serif" text-anchor="middle" font-style="italic">Новые данные легли в свободный участок, переписана одна строка карты ресурса; старые данные не копировались</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

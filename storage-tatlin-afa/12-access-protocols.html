@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 12. SCSI и протоколы доступа — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="12-access-protocols">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 12 · ~20 мин</p>
+          <h1>SCSI и протоколы доступа</h1>
+          <p class="meta">Предыдущая: <a href="11-block-file-access.html">глава 11</a> · Следующая: <a href="13-io-path.html">глава 13</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, что такое SCSI, кто в обмене инициатор, а кто таргет и где за таргетом находится LUN;</li>
+              <li>показать, как одни и те же команды SCSI идут по Fibre Channel (FCP) и по сети IP (iSCSI) и чем от них отличаются NVMe/TCP и NVMe/RoCE;</li>
+              <li>прочитать строку даташита «FCP, iSCSI, NVMe/TCP, NVMe/RoCE» и сравнить протоколы по измерению YADRO на профиле 8 КБ запись;</li>
+              <li>объяснить, что такое маппинг, хост-группа и multipath, и посчитать пути от сервера к ресурсу;</li>
+              <li>выбрать протокол для задачи и сказать, что от этого выбора почувствует сервер банка.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Прошлая глава выделила базе процессинга блочный том на 20 ТБ: сервер видит его как собственный накопитель и читает и пишет блоки по номерам. Но накопитель стоит не в сервере, а в другой стойке, и между ними лежат кабели, коммутаторы и карты из главы 7. Чтобы сервер мог сказать «прочитай восемь блоков, начиная с такого-то», обе стороны должны заранее договориться, как выглядит эта просьба, как выглядит ответ и как сообщить об ошибке. Без такой договорённости провод передаёт биты, но смысла в них нет.</p>
+        <p>На созвонах эта договорённость звучит как «отдали LUN по FC», «на тестовой среде iSCSI», «переходим на NVMe/TCP», «у сервера потерялись два пути из четырёх», «добавь хост в хост-группу». Глава объясняет, что стоит за каждым из этих слов, почему протоколов несколько, чем они различаются для пользователя и как сервер банка подключается к своему тому.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Сеть Fibre Channel — выделенная сеть хранения без потерь; сервер попадает в неё через HBA, у каждого порта которого есть имя WWN, а сеть Ethernet универсальна и может нести RoCE — передачу RDMA, которой нужна сеть без потерь с PFC и ECN; frontend — порты, через которые к СХД подключаются хосты (<a href="07-network-cards.html">глава 7</a>). NVMe — интерфейс и набор команд, созданный для флеш-памяти, с тысячами очередей команд (<a href="08-drives.html">глава 8</a>). При отказе контроллера наступает failover: выживший контроллер берёт на себя всю работу, а программа на хосте переключает запросы на его порты (<a href="10-dual-controllers.html">глава 10</a>). В асимметричных системах с ALUA данные закреплены за одним контроллером, и запрос через «чужой» контроллер пересылается владельцу (<a href="10-dual-controllers.html">глава 10</a>). Том — ёмкость, которую СХД отдаёт хосту как блочное устройство, LUN — номер, под которым хост его видит, а ресурс — так том называется в TATLIN (<a href="11-block-file-access.html">глава 11</a>).</p>
+        </div>
+
+        <h2>Протокол как общий язык</h2>
+        <p>Сервер и СХД выпускают разные производители, на них работают разные программы, и всё же любой сервер с Linux, Windows или AIX (операционная система серверов IBM) из списка даташита TATLIN.AFA умеет читать с неё данные. Это возможно потому, что обе стороны следуют одному <strong>протоколу</strong> — набору правил, который задаёт, какие сообщения бывают в обмене, в каком формате и порядке они передаются и как отвечать на каждое. Протокол записан в открытом стандарте, поэтому программу на сервере и программу в СХД можно писать независимо.</p>
+        <p>Главный протокол блочного доступа уже сорок лет один и тот же. <strong>SCSI</strong> (Small Computer System Interface, «скази») — семейство стандартов, которое описывает команды для обращения к устройствам хранения и архитектуру обмена: кто посылает команды, кто их выполняет и как сообщает результат. Первая версия, SCSI-1, вышла в 1986 году как стандарт американского института стандартов ANSI и описывала параллельную шину внутри компьютера (<a href="https://en.wikipedia.org/wiki/SCSI">Wikipedia</a>). Сама шина давно ушла из употребления, а набор команд остался: сегодня его ведёт T10 — технический комитет, который отвечает за стандарты SCSI, и архитектуру описывает стандарт SCSI Architecture Model (SAM-6), а команды для блочных устройств — SCSI Block Commands (SBC-4).</p>
+
+        <h2>Кто спрашивает и кто отвечает</h2>
+        <p>Архитектура SCSI устроена как клиент и сервер. В описании, которое приводит RFC 7143, клиент называется <strong>инициатором</strong> — это сторона, которая посылает команды; в SAN инициатор — хост, точнее программа в его операционной системе вместе с HBA или сетевой картой. Сервер называется <strong>таргетом</strong> (target) — это сторона, которая принимает команды и передаёт их на выполнение; в SAN таргет — порты СХД. Внутри таргета находятся логические устройства (logical unit), и каждое из них адресуется номером LUN. Для банка это выглядит так: <code>db-proc-01</code> — инициатор, порт контроллера TATLIN.AFA — таргет, а за ним под своим LUN стоит ресурс на 20 ТБ.</p>
+        <p><strong>Команда SCSI</strong> — запрос инициатора к логическому устройству, записанный в небольшую структуру фиксированного формата, CDB (Command Descriptor Block): в ней указано, что сделать и с какими блоками. Для блочного тома главные команды — чтение и запись, READ(16) и WRITE(16): в них передаются номер первого блока и число блоков. Число в скобках — длина CDB в байтах; есть и более короткие варианты, но для тома в 20 ТБ нужны именно 16-байтовые, потому что только в них помещается номер блока такого большого тома.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:12-access-protocols-3 -->
+<svg viewBox="0 0 960 352" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="12-access-protocols-3-title 12-access-protocols-3-desc" id="d-12-access-protocols-3-root">
+<title id="12-access-protocols-3-title">Одна команда чтения SCSI</title>
+<desc id="12-access-protocols-3-desc">Инициатор на сервере отправляет таргету на порту СХД команду READ(16), таргет возвращает прочитанные данные и затем статус GOOD; задержка для базы данных — время от отправки команды до получения статуса.</desc>
+<defs>
+      <style>
+      #d-12-access-protocols-3-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-12-access-protocols-3-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-12-access-protocols-3-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-12-access-protocols-3-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-12-access-protocols-3-12-access-protocols-3-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-12-access-protocols-3-12-access-protocols-3-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="360" y1="88" x2="360" y2="296" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="720" y1="88" x2="720" y2="296" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="356" y="124" width="8" height="140" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="716" y="132" width="8" height="120" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<path d="M 364,136 H 712" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-3-12-access-protocols-3-arrow)"/>
+<path d="M 716,192 H 368" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-3-12-access-protocols-3-arrow)"/>
+<path d="M 716,248 H 368" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-12-access-protocols-3-12-access-protocols-3-arrow-accent)"/>
+<path d="M 296,136 H 288 V 248 H 296" fill="none" stroke="#eb6c36" stroke-width="1.2"/>
+<rect x="480.0" y="117" width="120.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="540" y="126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · READ(16) В CDB</text>
+<rect x="504.0" y="173" width="72.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="540" y="182" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · ДАННЫЕ</text>
+<rect x="489.0" y="229" width="102.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="540" y="238" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · СТАТУС GOOD</text>
+<rect x="170.0" y="181" width="60.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="200" y="190" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЗАДЕРЖКА</text>
+<text x="200" y="210" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">от команды до статуса</text>
+<rect x="260" y="24" width="200" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="260" y="24" width="200" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="268" y="32" width="30.8" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="283.4" y="41" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="360.0" y="60.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Инициатор</text>
+<text x="360.0" y="75.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01 · HBA</text>
+<rect x="620" y="24" width="200" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="620" y="24" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="628" y="32" width="41.2" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="648.6" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TARGET</text>
+<text x="720.0" y="60.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Таргет</text>
+<text x="720.0" y="75.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">порт СХД · LUN → ресурс</text>
+<text x="540" y="328" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">при записи данные идут в другую сторону; при ошибке вместо GOOD приходит CHECK CONDITION</text>
+</svg>
+<!-- /DIAGRAM:12-access-protocols-3 -->
+          </div>
+          <figcaption>Одна команда чтения: инициатор отправляет READ(16), таргет возвращает данные и затем статус GOOD; задержка, которую видит база данных, — время от команды до статуса.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="258,22,204,276"><strong>Инициатор.</strong> Сторона, которая посылает команды: программа в операционной системе <code>db-proc-01</code> вместе с HBA. В клиент-серверной архитектуре SCSI это клиент.</li>
+            <li data-box="618,22,204,276"><strong>Таргет.</strong> Порт контроллера TATLIN.AFA, который принимает команды и передаёт их на выполнение логическому устройству. За ним под своим LUN стоит ресурс на 20 ТБ.</li>
+            <li data-box="136,130,164,124"><strong>Задержка.</strong> Складывается из пути по сети в обе стороны и работы СХД. Пока статус не пришёл, команда для сервера не завершена, поэтому именно этот отрезок видит база данных.</li>
+          </ul>
+          <ol class="diagram-steps">
+            <li data-box="362,114,352,28;354,122,12,24"><strong>Инициатор отправляет READ(16).</strong> Команда записана в CDB — небольшую структуру фиксированного формата, где указаны номер первого блока и число блоков. Число 16 — длина CDB в байтах; только в 16-байтовом варианте помещается номер блока тома на 20 ТБ.</li>
+            <li data-box="366,170,352,28;714,130,12,124"><strong>Таргет возвращает данные.</strong> Логическое устройство за таргетом читает запрошенные блоки, и данные идут к инициатору. При записи командой WRITE(16) данные шли бы в обратную сторону, от хоста к СХД.</li>
+            <li data-box="366,226,352,28"><strong>Таргет присылает статус GOOD.</strong> Статус завершает команду: только теперь база данных получает результат чтения, и на этом заканчивается задержка, которую она видит. При ошибке вместо GOOD приходит CHECK CONDITION.</li>
+          </ol>
+        </figure>
+        <p>Пока статус не пришёл, команда для сервера не завершена. Поэтому задержка, которую видит база данных, складывается из всего, что происходит между отправкой команды и получением статуса: пути по сети в обе стороны и работы СХД.</p>
+
+        <h2>Одни команды, разные провода</h2>
+        <p>Набор команд SCSI ничего не говорит о проводах. RFC 7143 формулирует это так: транспорт SCSI отображает клиент-серверный протокол SCSI на конкретную сеть передачи. Поэтому одна и та же команда READ(16) может прийти в СХД двумя разными дорогами, и программа на хосте выберет ту, к которой у неё есть карта и сеть.</p>
+        <figure class="diagram" style="--svg-min: 1280px">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:12-access-protocols-1 -->
+<svg viewBox="0 0 1280 488" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="12-access-protocols-1-title 12-access-protocols-1-desc" id="d-12-access-protocols-1-root">
+<title id="12-access-protocols-1-title">Четыре стека протоколов доступа</title>
+<desc id="12-access-protocols-1-desc">Одна и та же база данных на хосте обращается к ресурсу СХД через четыре стека: команды SCSI поверх FCP и Fibre Channel или поверх iSCSI и TCP/IP, команды NVMe поверх NVMe/TCP и TCP/IP или поверх NVMe/RoCE и RDMA в Ethernet без потерь.</desc>
+<defs>
+      <style>
+      #d-12-access-protocols-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-12-access-protocols-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-12-access-protocols-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-12-access-protocols-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-12-access-protocols-1-12-access-protocols-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="176" y="24" width="1080" height="96" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="188" y="28" width="34.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="205.2" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ХОСТ</text>
+<rect x="176" y="136" width="532" height="328" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="188" y="140" width="90.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="233.2" y="149" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">СЕМЕЙСТВО SCSI</text>
+<rect x="724" y="136" width="532" height="328" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="736" y="140" width="90.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="781.2" y="149" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">СЕМЕЙСТВО NVME</text>
+<text x="24" y="80" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.10em">ПРИЛОЖЕНИЕ</text>
+<text x="24" y="196" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.10em">КОМАНДЫ</text>
+<text x="24" y="268" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.10em">ПРОТОКОЛ ДОСТУПА</text>
+<text x="24" y="340" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.10em">ТРАНСПОРТ</text>
+<text x="24" y="412" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.10em">СЕТЬ И КАРТА</text>
+<rect x="192" y="48" width="1048" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="48" width="1048" height="56" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="200" y="56" width="30.8" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="215.4" y="65" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="716.0" y="80.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">База данных на хосте</text>
+<text x="716.0" y="95.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">видит блочное устройство и читает или пишет его блоки</text>
+<rect x="192" y="164" width="500" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="164" width="500" height="56" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="200" y="172" width="30.8" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="215.4" y="181" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SCSI</text>
+<text x="442.0" y="196.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Команды SCSI</text>
+<text x="442.0" y="211.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">READ(16), WRITE(16) в блоке CDB</text>
+<rect x="740" y="164" width="500" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="740" y="164" width="500" height="56" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="748" y="172" width="30.8" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="763.4" y="181" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVME</text>
+<text x="990.0" y="196.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Команды NVMe</text>
+<text x="990.0" y="211.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">команды и очереди NVMe</text>
+<rect x="192" y="236" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="236" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="200" y="244" width="25.6" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="212.8" y="253" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FCP</text>
+<text x="313.0" y="268.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FCP</text>
+<text x="313.0" y="283.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SCSI поверх FC · INCITS 563</text>
+<rect x="450" y="236" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="450" y="236" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="458" y="244" width="36.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="476.0" y="253" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ISCSI</text>
+<text x="571.0" y="268.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">iSCSI</text>
+<text x="571.0" y="283.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SCSI поверх TCP · RFC 7143</text>
+<rect x="740" y="236" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="740" y="236" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="748" y="244" width="25.6" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="760.8" y="253" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TCP</text>
+<text x="861.0" y="268.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">NVMe/TCP</text>
+<text x="861.0" y="283.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">транспорт TCP · NQN</text>
+<rect x="998" y="236" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="998" y="236" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="1006" y="244" width="30.8" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="1021.4" y="253" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RDMA</text>
+<text x="1119.0" y="268.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">NVMe/RoCE</text>
+<text x="1119.0" y="283.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">транспорт RDMA · NQN</text>
+<rect x="192" y="308" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="308" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="200" y="316" width="20.4" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="210.2" y="325" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FC</text>
+<text x="313.0" y="340.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Fibre Channel</text>
+<text x="313.0" y="355.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кредиты, без потерь</text>
+<rect x="450" y="308" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="450" y="308" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="458" y="316" width="20.4" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="468.2" y="325" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">IP</text>
+<text x="571.0" y="340.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">TCP/IP</text>
+<text x="571.0" y="355.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">порт 3260</text>
+<rect x="740" y="308" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="740" y="308" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="748" y="316" width="20.4" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="758.2" y="325" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">IP</text>
+<text x="861.0" y="340.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">TCP/IP</text>
+<text x="861.0" y="355.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">любая IP-сеть</text>
+<rect x="998" y="308" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="998" y="308" width="242" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="1006" y="316" width="46.4" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="1029.2" y="325" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ROCE V2</text>
+<text x="1119.0" y="340.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">RDMA поверх UDP/IP</text>
+<text x="1119.0" y="355.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">RoCE v2</text>
+<rect x="192" y="380" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="380" width="242" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="200" y="388" width="25.6" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="212.8" y="397" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SAN</text>
+<text x="313.0" y="412.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Fabric FC</text>
+<text x="313.0" y="427.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">HBA FC на хосте</text>
+<rect x="450" y="380" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="450" y="380" width="242" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="458" y="388" width="25.6" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="470.8" y="397" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ETH</text>
+<text x="571.0" y="412.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ethernet</text>
+<text x="571.0" y="427.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">обычная NIC</text>
+<rect x="740" y="380" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="740" y="380" width="242" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="748" y="388" width="25.6" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="760.8" y="397" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ETH</text>
+<text x="861.0" y="412.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ethernet</text>
+<text x="861.0" y="427.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">обычная NIC</text>
+<rect x="998" y="380" width="242" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="998" y="380" width="242" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="1006" y="388" width="25.6" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="1018.8" y="397" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ETH</text>
+<text x="1119.0" y="412.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ethernet без потерь</text>
+<text x="1119.0" y="427.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">PFC + ECN · NIC CX5+</text>
+</svg>
+<!-- /DIAGRAM:12-access-protocols-1 -->
+          </div>
+          <figcaption>Четыре стека протоколов доступа TATLIN.AFA: слева команды SCSI едут поверх FCP и Fibre Channel или поверх iSCSI и TCP/IP, справа команды NVMe едут поверх NVMe/TCP или NVMe/RoCE; сверху у всех одна база данных, которая видит блочное устройство. UDP/IP под RoCE v2 — более простой, чем TCP, способ доставки пакетов по IP-сети: он не повторяет потерянное, поэтому RoCE и нужна сеть без потерь.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="176,136,532,328"><strong>Семейство SCSI.</strong> Команды SCSI, которым сорок лет, и два способа их доставки. Набор команд ничего не говорит о проводах: по RFC 7143 транспорт отображает протокол SCSI на конкретную сеть.</li>
+            <li data-box="724,136,532,328"><strong>Семейство NVMe.</strong> NVMe-oF переносит команды и очереди NVMe с шины PCIe в сеть, так что NVMe идёт от сервера до накопителя без смены языка. Отсюда заголовок даташита: «End-to-end NVMe — от накопителей до протоколов доступа».</li>
+            <li data-box="190,46,1052,60"><strong>База данных на хосте.</strong> Одна для всех четырёх стеков: она работает с блочным устройством и не знает, какой протокол под ним. Программа на хосте выбирает дорогу, к которой у неё есть карта и сеть.</li>
+            <li data-box="190,162,504,60"><strong>Команды SCSI.</strong> Их ведёт технический комитет T10: архитектура описана в SAM-6, команды блочных устройств — в SBC-4. Параллельная шина SCSI-1 1986 года давно ушла из употребления, а набор команд остался.</li>
+            <li data-box="738,162,504,60"><strong>Команды NVMe.</strong> Хост подключается к подсистеме NVMe, внутри которой лежат пространства имён — эквивалент томов SCSI, а номер NSID — эквивалент LUN. В TATLIN.AFA до 256 подсистем и до 2000 пространств имён на систему.</li>
+            <li data-box="190,234,246,60"><strong>FCP.</strong> Протокол передачи команд SCSI, данных и статусов по Fibre Channel; текущая версия FCP-5 — стандарт INCITS 563. Так подключены серверы БД банка.</li>
+            <li data-box="448,234,246,60"><strong>iSCSI.</strong> По RFC 7143 — «транспорт для SCSI, работающий поверх TCP». Узлы называются именами IQN, а проверка подлинности CHAP обязательна для каждой реализации; только по iSCSI работает репликация между СХД TATLIN.</li>
+            <li data-box="738,234,246,60"><strong>NVMe/TCP.</strong> Команды и очереди NVMe поверх TCP, в «любой стандартной IP-сети». По требованиям к сети и картам близок к iSCSI, но говорит на языке NVMe; узлы называются именами NQN.</li>
+            <li data-box="996,234,246,60"><strong>NVMe/RoCE.</strong> Команды NVMe по RDMA: данные кладутся прямо в память другой стороны, TCP в процессорах не участвует. В TATLIN.AFA поддерживается с версии 4.1 через выделенные порты, и для него даташит указывает до 50 ГБ/с.</li>
+            <li data-box="190,306,246,60"><strong>Fibre Channel.</strong> Выделенная сеть хранения: доставка без потерь, отдельные коммутаторы, предсказуемая задержка (глава 7). FC — сеть, FCP — протокол SCSI поверх неё; по той же сети может ехать и NVMe over Fibre Channel.</li>
+            <li data-box="448,306,246,60"><strong>TCP/IP.</strong> IP доставляет пакеты между узлами, а TCP следит, чтобы данные дошли целиком и по порядку, и повторяет потерянное. Поэтому iSCSI и NVMe/TCP хватает обычной сетевой карты и IP-сети, которая есть в любом ЦОД.</li>
+            <li data-box="996,306,246,60"><strong>RoCE v2.</strong> RDMA поверх UDP/IP, а UDP потерянное не повторяет. Отсюда требование сети без потерь с PFC и ECN; на слайде 45 две схемы настройки названы «L2» и «DSCP».</li>
+            <li data-box="190,378,246,60"><strong>Fabric FC и HBA.</strong> Сервер попадает в сеть FC через HBA, у каждого порта которого своё имя WWN. По этим именам инициатор и таргет находят друг друга.</li>
+            <li data-box="996,378,246,60"><strong>Ethernet без потерь.</strong> На стороне инициатора нужна карта Mellanox ConnectX-5 или новее, а на всём пути — PFC и ECN. Это цена, которую NVMe/RoCE платит за производительность.</li>
+          </ul>
+        </figure>
+
+        <h3>SCSI по сети Fibre Channel</h3>
+        <p><strong>FCP</strong> (Fibre Channel Protocol) — протокол, по которому команды SCSI, данные и статусы передаются по сети Fibre Channel; в описании T10 он «определяет протокол для передачи команд SCSI по интерфейсу Fibre Channel». Текущая версия, FCP-5, опубликована как стандарт INCITS 563. Сеть FC даёт FCP всё, что описано в главе 7: доставку без потерь, отдельные коммутаторы и предсказуемую задержку. Инициатор и таргет находят друг друга по именам WWN: у каждого порта HBA сервера и у каждого порта FC в СХД своё имя, которое записывают шестнадцатеричными байтами через двоеточие.</p>
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Говорить «FC» и «FCP» как одно и то же. Fibre Channel — сеть: карты, кабели, коммутаторы и правила передачи кадров. FCP — протокол SCSI, который едет по этой сети. По той же сети FC может ехать и другой протокол, например NVMe over Fibre Channel, поэтому в даташите TATLIN.AFA протокол записан именно как FCP, а сеть — как порты Fibre Channel 16/32/64 Гбит/с.</p>
+        </div>
+
+        <h3>SCSI по обычной IP-сети</h3>
+        <p>Вторая дорога идёт через обычную сеть Ethernet. Её основа — TCP/IP, набор протоколов интернета, где IP доставляет пакеты между узлами, а TCP поверх него следит, чтобы все данные дошли целиком и по порядку, и повторяет потерянное. <strong>iSCSI</strong> (Internet SCSI) — протокол, который, по аннотации RFC 7143, служит «транспортом для SCSI, работающим поверх TCP». Всё, что нужно iSCSI, — IP-сеть, которая уже есть в любом ЦОД, и обычная сетевая карта; отдельные коммутаторы, как у FC, не нужны, а потерянные данные TCP передаёт повторно сам.</p>
+        <p>Узлы iSCSI называются не WWN, а именами IQN (iSCSI qualified name) вида <code>iqn.…</code>: в имя входит домен организации, поэтому оно уникально во всём мире. Поскольку IP-сеть открыта для многих устройств, RFC 7143 требует, чтобы каждая реализация iSCSI поддерживала проверку подлинности CHAP: стороны доказывают, что знают общий секрет, а сам секрет по сети не передаётся (RFC 1994). Стандарт описывает и встречную проверку, когда инициатор убеждается, что подключился к настоящему таргету. В TATLIN.AFA для этого есть «расширенная настройка CHAP» (презентация, слайд 39).</p>
+
+        <h2>Свой язык для флеш-памяти</h2>
+        <p>Набор команд SCSI появился во времена вращающихся дисков. Глава 8 показала, что NVMe устроен иначе: тысячи очередей, каждая на своём ядре, и меньше половины процессорных инструкций на запрос. Если сервер говорит с СХД на SCSI, эти преимущества заканчиваются на порту СХД. <strong>NVMe-oF</strong> (NVMe over Fabrics) — семейство спецификаций NVM Express, которое переносит команды и очереди NVMe с шины PCIe на сеть, так что NVMe идёт от сервера до накопителя без смены языка. В архитектурном обзоре NVM Express сказано, что NVMe-oF «заменяет транспорт PCIe сетевой технологией» и строится на тех же командах и очередях, что и обычный NVMe. Даташит TATLIN.AFA выносит эту мысль в заголовок: «End-to-end NVMe — от накопителей до протоколов доступа».</p>
+        <p>Слова в NVMe-oF другие, хотя роли знакомые. Хост подключается к подсистеме NVMe (NVM subsystem) — тому, что СХД предъявляет хосту как NVMe-устройство. Внутри подсистемы лежат пространства имён (namespace); в документации NetApp namespace прямо назван эквивалентом логического устройства SCSI, то есть тома, а его номер NSID — эквивалентом LUN. Подсистема и хост называются именами NQN (NVMe qualified name) вида <code>nqn.…</code>, устроенными так же, как IQN. В TATLIN.AFA по даташиту можно создать до 256 подсистем, до 1000 пространств имён в одной подсистеме и до 2000 на систему; сами пространства имён даташит называет «NVMe NS-ресурсами».</p>
+
+        <h3>NVMe/TCP и NVMe/RoCE</h3>
+        <p>NVMe-oF, как и SCSI, нужна дорога, и TATLIN.AFA поддерживает две. <strong>NVMe/TCP</strong> — вариант NVMe-oF, в котором команды и очереди NVMe передаются поверх TCP; по словам NVM Express, он работает в «любой стандартной IP-сети» и позволяет использовать уже имеющуюся инфраструктуру Ethernet. По требованиям к сети и картам он близок к iSCSI, но говорит на языке NVMe.</p>
+        <p><strong>NVMe/RoCE</strong> — вариант NVMe-oF, в котором команды NVMe передаются по RDMA поверх RoCE v2: данные кладутся прямо в память другой стороны, и TCP в процессорах не участвует. За это платят требованиями из главы 7. В TATLIN.AFA протокол поддерживается с версии 4.1, работает через выделенные порты СХД, требует на стороне инициатора карту Mellanox ConnectX-5 или новее, а сеть настраивается по одной из двух схем PFC и ECN, которые на слайде названы «L2» и «DSCP» (презентация, слайд 45). Именно для подключения по NVMe/RoCE даташит указывает максимальную пропускную способность системы — до 50 ГБ/с.</p>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Протокол доступа и интерфейс накопителей — независимые вещи. TATLIN.AFA построена только на NVMe-накопителях, но принимает и команды SCSI по FCP и iSCSI, поэтому к ней подключаются серверы, в которых нет ни одной детали NVMe. Фраза «у нас All-NVMe» говорит о накопителях, а «подключено по NVMe» — о протоколе; это стоит различать, когда обсуждают задержку.</p>
+        </div>
+
+        <h2>Какой протокол выбрать</h2>
+        <p>Четыре протокола из даташита различаются тремя вещами: на каком языке идут команды, по какой сети и что для этого нужно на хосте.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Протокол</th><th>Команды</th><th>Сеть</th><th>Имена</th><th>Что нужно на хосте и в сети</th></tr></thead>
+            <tbody>
+              <tr><td>FCP</td><td>SCSI</td><td>Fibre Channel</td><td>WWN</td><td>HBA FC, отдельные коммутаторы FC</td></tr>
+              <tr><td>iSCSI</td><td>SCSI</td><td>Ethernet, TCP/IP</td><td>IQN</td><td>обычная сетевая карта и IP-сеть; CHAP</td></tr>
+              <tr><td>NVMe/TCP</td><td>NVMe</td><td>Ethernet, TCP/IP</td><td>NQN</td><td>обычная сетевая карта и IP-сеть</td></tr>
+              <tr><td>NVMe/RoCE</td><td>NVMe</td><td>Ethernet без потерь, RoCE v2</td><td>NQN</td><td>карта ConnectX-5 или новее, PFC и ECN на всём пути, выделенные порты СХД</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Что выбор протокола даёт пользователю, YADRO показывает в презентации (слайд 46). Профиль нагрузки — блок 8 КБ, 100 % запись (здесь «блок» — размер одной операции, то есть сколько данных хост пишет одной командой, а не блок адресации тома из главы 11; одна операция 8 КБ покрывает несколько таких блоков); на графике для каждого протокола отложено, сколько операций в секунду система выдаёт при той или иной задержке, а сравнение сделано по вертикальной линии 0,5 мс. Это внутренний тест YADRO, и сравнение в нём не вполне равных условий: NVMe/RoCE измерен на TATLIN.OS v4.1.0, остальные три протокола — на v4.0.2HF3, а FC вдобавок на другой тестовой системе. Поэтому график показывает порядок величин для протоколов, а не точную разницу между ними и тем более не сравнение TATLIN.AFA с другими СХД.</p>
+        <figure class="photo">
+          <img src="images/afa-protocols-iops-latency.jpg" alt="График YADRO: по горизонтали задержка в миллисекундах от 0 до 1,6, по вертикали IOPS до 900 тысяч; четыре кривые для iSCSI, NVMe over TCP, FC и RoCE, вертикальная пунктирная линия на 0,5 мс и подсказка со значениями 389200, 573900, 330900 и 690600 IOPS" loading="lazy">
+          <figcaption>На что смотреть: каждая кривая показывает, сколько IOPS система выдаёт при этой задержке; чем выше и левее кривая, тем больше нагрузки протокол выдерживает при той же задержке. Пунктир на 0,5 мс — точка сравнения из таблицы ниже. В легенде видно, что FC снят на другой тестовой системе и что версии ПО различаются.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 46</span></figcaption>
+        </figure>
+        <figure class="widget" data-kind="bars">
+          <figcaption>Сколько тысяч операций записи по 8 КБ в секунду каждый протокол выдал при задержке 0,5 мс в тесте YADRO: наведите на строку, чтобы увидеть условия замера</figcaption>
+          <table>
+            <thead><tr><th>Протокол</th><th>Тысяч IOPS при задержке 0,5 мс</th></tr></thead>
+            <tbody>
+              <tr data-detail="Команды NVMe по RDMA поверх RoCE v2; единственный протокол, измеренный на TATLIN.OS v4.1.0."><th scope="row">NVMe/RoCE (v4.1.0)</th><td>690,6</td></tr>
+              <tr data-detail="Команды NVMe поверх TCP в обычной IP-сети; замер на TATLIN.OS v4.0.2HF3."><th scope="row">NVMe/TCP</th><td>573,9</td></tr>
+              <tr data-detail="Команды SCSI поверх TCP; замер на TATLIN.OS v4.0.2HF3."><th scope="row">iSCSI</th><td>389,2</td></tr>
+              <tr data-detail="Замер на другой тестовой системе и на TATLIN.OS v4.0.2HF3. Кривая FC растёт круче остальных, и ближе к 1 мс FC уже обгоняет iSCSI."><th scope="row">FC (другая тестовая система)</th><td>330,9</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <p>В этом тесте оба протокола на NVMe обогнали оба протокола на SCSI, NVMe поверх RDMA обогнал NVMe поверх TCP, а среди протоколов SCSI iSCSI оказался впереди FC. При одной и той же задержке NVMe/RoCE выдал 690,6 тыс. операций в секунду против 573,9 тыс. у NVMe/TCP, 389,2 тыс. у iSCSI и 330,9 тыс. у FC — примерно в 2,1 раза больше, чем FC, и в 1,8 раза больше, чем iSCSI. Порядок зависит от точки сравнения: кривая FC растёт круче остальных, и ближе к 1 мс FC на графике уже обгоняет iSCSI. Для пользователя это означает запас: чем больше операций система выдаёт при задержке 0,5 мс, тем больше нагрузки она примет, прежде чем база данных заметит рост времени ответа.</p>
+        <p>Почему же сервер БД банка подключён по FC, который в этом тесте при 0,5 мс оказался последним? Требование банка — 200 000 IOPS по 8 КБ при задержке меньше 1 мс, и в этом тесте даже FC при 0,5 мс выдал больше 330 000 операций записи в секунду, то есть запас по протоколу есть. Остальное решают свойства сети из главы 7: у банка уже есть сеть FC, она отделена от остального трафика, поэтому задержка в ней предсказуема, и она не требует настройки PFC и ECN на каждом коммутаторе. NVMe/RoCE разумно выбирать, когда нужна предельная производительность и сеть Ethernet без потерь уже построена; NVMe/TCP — когда хочется приблизиться к NVMe, оставаясь в обычной IP-сети; iSCSI — для задач, где важнее простота подключения. Есть и задача без выбора: репликация между двумя СХД TATLIN по даташиту работает только по iSCSI («Протоколы репликации: iSCSI»), поэтому в карточке инсталляции для неё заведён frontend Ethernet 25 Гбит/с.</p>
+
+        <h2>Кто какой ресурс видит</h2>
+        <p>Порты СХД доступны всем серверам в сети хранения, а ресурс с базой процессинга должны видеть только два сервера БД. Тестовая среда, подключённая к той же СХД, не должна даже знать о нём, иначе ошибка администратора на тестовом сервере могла бы испортить боевые данные. Поэтому СХД ведёт список: какие хосты существуют и какой ресурс какому хосту отдан.</p>
+        <p>Хост в СХД описывается своими портами: в документации NetApp E-Series каждый порт хоста задаётся уникальным именем. Для FC это WWN порта HBA, для iSCSI — IQN, для NVMe-oF — NQN хоста. <strong>Маппинг</strong> (mapping) — привязка ресурса к хосту или группе хостов, которая определяет, какие хосты видят ресурс и под каким LUN. В NetApp E-Series у каждого хоста своё пространство номеров LUN, поэтому один и тот же номер у разных хостов может означать разные тома. <strong>Хост-группа</strong> — набор хостов, которым ресурсы отдаются одним действием: NetApp, где такая группа называется host cluster, объясняет её смысл так — «чтобы проще было назначить одни и те же тома нескольким хостам». Основному и резервному серверу БД нужен один и тот же том, поэтому <code>db-proc-01</code> и <code>db-proc-02</code> собраны в одну хост-группу, и ресурс замаплен на неё целиком.</p>
+        <p>В TATLIN.AFA объекты «хосты» и «хост группы» перечислены среди базовых операций управления (презентация, слайд 39). Даташит задаёт их пределы: до 1000 хостов, до 4000 портов хостов и до 500 хост-групп на систему, а один ресурс доступен не более чем через 16 физических портов СХД.</p>
+
+        <h2>Несколько путей к одному тому</h2>
+        <p>У сервера банка два порта HBA, у СХД два контроллера, и между ними две независимые сети FC: fabric A и fabric B, каждая со своими коммутаторами. Порт 1 сервера подключён к сети A, порт 2 — к сети B, и каждая сеть доходит до портов обоих контроллеров. От сервера к ресурсу получается четыре пути: два порта, умноженные на два контроллера.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:12-access-protocols-2 -->
+<svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="12-access-protocols-2-title 12-access-protocols-2-desc" id="d-12-access-protocols-2-root">
+<title id="12-access-protocols-2-title">Хост-группа, две FC-сети и четыре пути</title>
+<desc id="12-access-protocols-2-desc">Два сервера БД в одной хост-группе подключены каждый двумя портами HBA к двум независимым FC-сетям, а каждая сеть доходит до обоих контроллеров TATLIN.AFA, поэтому у каждого сервера четыре пути к одному ресурсу.</desc>
+<defs>
+      <style>
+      #d-12-access-protocols-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-12-access-protocols-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-12-access-protocols-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-12-access-protocols-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-12-access-protocols-2-12-access-protocols-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="136" y="24" width="688" height="112" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="148" y="28" width="118.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="207.2" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ХОСТ-ГРУППА DB-PROC</text>
+<rect x="136" y="176" width="688" height="112" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="148" y="180" width="174.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="235.2" y="189" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">SAN · ДВЕ НЕЗАВИСИМЫЕ FC-СЕТИ</text>
+<rect x="136" y="328" width="688" height="240" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="148" y="332" width="68.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="182.0" y="341" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">TATLIN.AFA</text>
+<path d="M 240,120 V 204" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 320,120 V 140 Q 320,148 328,148 H 592 Q 600,148 600,156 V 204" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 640,120 V 156 Q 640,164 632,164 H 606 A 6 6 0 0 0 594,164 H 336 Q 328,164 328,172 V 204" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 720,120 V 204" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 240,264 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 320,264 V 284 Q 320,292 328,292 H 592 Q 600,292 600,300 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 640,264 V 300 Q 640,308 632,308 H 606 A 6 6 0 0 0 594,308 H 336 Q 328,308 328,316 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 720,264 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 340,424 V 468" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<path d="M 620,424 V 468" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-12-access-protocols-2-12-access-protocols-2-arrow)"/>
+<rect x="160" y="56" width="240" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="160" y="56" width="240" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="168" y="64" width="30.8" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="183.4" y="73" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="280.0" y="92.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">db-proc-01</text>
+<text x="280.0" y="107.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">HBA: порт 1 → A, порт 2 → B</text>
+<rect x="560" y="56" width="240" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="560" y="56" width="240" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="568" y="64" width="30.8" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="583.4" y="73" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="680.0" y="92.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">db-proc-02</text>
+<text x="680.0" y="107.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">HBA: порт 1 → A, порт 2 → B</text>
+<rect x="160" y="208" width="240" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="160" y="208" width="240" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="168" y="216" width="20.4" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="178.2" y="225" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FC</text>
+<text x="280.0" y="240.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Fabric A</text>
+<text x="280.0" y="255.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">коммутаторы сети A</text>
+<rect x="560" y="208" width="240" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="560" y="208" width="240" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="568" y="216" width="20.4" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="578.2" y="225" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FC</text>
+<text x="680.0" y="240.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Fabric B</text>
+<text x="680.0" y="255.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">коммутаторы сети B</text>
+<rect x="160" y="360" width="240" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="160" y="360" width="240" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="168" y="368" width="41.2" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="188.6" y="377" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL A</text>
+<text x="280.0" y="396.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Верхний контроллер</text>
+<text x="280.0" y="411.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">порты FC 32 Гбит/с</text>
+<rect x="560" y="360" width="240" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="560" y="360" width="240" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="568" y="368" width="41.2" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="588.6" y="377" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL B</text>
+<text x="680.0" y="396.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Нижний контроллер</text>
+<text x="680.0" y="411.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">порты FC 32 Гбит/с</text>
+<rect x="280" y="472" width="400" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="280" y="472" width="400" height="64" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="288" y="480" width="25.6" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="300.8" y="489" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LUN</text>
+<text x="480.0" y="508.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ресурс 20 ТБ</text>
+<text x="480.0" y="523.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">маппинг: ресурс → хост-группа</text>
+<text x="480" y="588" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">у каждого сервера 2 порта × 2 контроллера = 4 пути к одному ресурсу</text>
+</svg>
+<!-- /DIAGRAM:12-access-protocols-2 -->
+          </div>
+          <figcaption>Подключение базы процессинга: два сервера в одной хост-группе, у каждого два порта HBA в двух независимых FC-сетях, каждая сеть доходит до обоих контроллеров, поэтому у каждого сервера четыре пути к одному ресурсу.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="136,24,688,112"><strong>Хост-группа db-proc.</strong> Набор хостов, которым ресурсы отдаются одним действием; у NetApp такая группа называется host cluster. Новый сервер добавляется в группу, а не настраивается отдельно.</li>
+            <li data-box="136,176,688,112"><strong>Две независимые FC-сети.</strong> Fabric A и fabric B, каждая со своими коммутаторами, и каждая доходит до портов обоих контроллеров. Отказ кабеля или коммутатора в одной сети оставляет пути через другую.</li>
+            <li data-box="136,328,688,240"><strong>TATLIN.AFA.</strong> Ведёт список хостов и маппингов: до 1000 хостов, до 4000 портов хостов и до 500 хост-групп на систему. Один ресурс доступен не более чем через 16 физических портов СХД.</li>
+            <li data-box="158,54,244,68"><strong>db-proc-01.</strong> Основной сервер БД. В СХД он описан своими портами — для FC это WWN портов HBA. Без multipath он видел бы четыре отдельных устройства вместо одного тома.</li>
+            <li data-box="558,54,244,68"><strong>db-proc-02.</strong> Резервный сервер БД, подключён так же: порт 1 в fabric A, порт 2 в fabric B. Благодаря хост-группе видит тот же том, что и <code>db-proc-01</code>.</li>
+            <li data-box="158,206,244,60"><strong>Fabric A.</strong> Сюда подключены порты 1 обоих серверов, и отсюда идут линии к обоим контроллерам. Если откажет элемент этой сети, multipath переключит операции на пути через fabric B.</li>
+            <li data-box="558,206,244,60"><strong>Fabric B.</strong> Сеть для портов 2 серверов. С fabric A она не связана, поэтому отказ одной сети не затрагивает другую.</li>
+            <li data-box="158,358,244,68"><strong>Верхний контроллер.</strong> До него от каждого сервера два пути — по одному через каждую сеть. При его отказе пропадают два пути из четырёх, и multipath переводит команды на пути к выжившему контроллеру.</li>
+            <li data-box="558,358,244,68"><strong>Нижний контроллер.</strong> Равноправен с верхним: ресурс не привязан к определённому контроллеру, пересылки владельцу, как при ALUA, нет, и все четыре пути могут нести нагрузку.</li>
+            <li data-box="278,470,404,68"><strong>Ресурс 20 ТБ.</strong> Замаплен на хост-группу целиком, поэтому оба сервера видят его, а тестовая среда — нет. Маппинг задаёт и номер LUN, под которым хост видит ресурс.</li>
+          </ul>
+        </figure>
+        <p>Без специальной программы такое подключение создаёт путаницу. В документации Red Hat про DM Multipath сказано, что без неё каждый путь от сервера к контроллеру СХД система считает отдельным устройством: сервер с двумя HBA, подключённый к двум портам СХД, видит четыре отдельных устройства, хотя это один и тот же том. <strong>Multipath</strong> — программа на хосте, которая собирает все пути к одному тому в одно устройство и сама решает, по какому пути отправить каждую команду; в Linux это DM Multipath, и база данных работает уже с одним устройством.</p>
+        <p>Red Hat называет две задачи multipath. Первая — резервирование: если отказал любой элемент пути, будь то HBA, кабель, коммутатор или порт контроллера, программа переключает операции на оставшиеся пути. Это та самая «программа подключения на хосте» из главы 10: при failover контроллера пропадают два пути из четырёх, и multipath переводит команды на два пути к выжившему контроллеру. Вторая задача — производительность: в режиме active/active команды распределяются по всем путям по очереди. Это режим работы путей на хосте, а не Active-Active контроллеров из главы 10, хотя слова одни и те же. Даташит TATLIN.AFA указывает, что ресурс не привязан к определённому контроллеру, так что ни один путь не ведёт к «чужому» контроллеру с пересылкой, как в асимметричных системах с ALUA из главы 10, и все четыре пути могут нести нагрузку. Сама TATLIN.AFA, по даташиту, умеет отображать сессии от инициатора до портов контроллеров, то есть показывает, через какие порты СХД подключён каждый сервер.</p>
+        <p>У NVMe-oF своя модель тех же путей: по архитектурному обзору NVM Express, у каждого пути своё отдельное подключение к подсистеме, и хост собирает пути так же, как multipath собирает пути SCSI. Число путей от этого не меняется, меняется только то, какая программа на хосте их собирает.</p>
+
+        <h3>Подключение в карточке инсталляции</h3>
+        <p>В прошлый раз карточка обновлялась в <a href="11-block-file-access.html">главе 11</a>, где в ней появился блочный том на 20 ТБ под базу процессинга. Теперь в ней появились строки о том, как этот том дошёл до серверов:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Протокол доступа серверов БД</td><td>FCP поверх Fibre Channel 32 Гбит/с</td><td>Команды SCSI идут по выделенной сети хранения без потерь; в тесте YADRO (FC снят на другой тестовой системе и другой версии ПО, чем NVMe/RoCE) FC даёт 330,9 тыс. IOPS записи по 8 КБ при 0,5 мс — с запасом к требованию в 200 000</td></tr>
+              <tr><td>Хост-группа</td><td><code>db-proc</code>: <code>db-proc-01</code> и <code>db-proc-02</code></td><td>Основной и резервный серверы видят один и тот же том; новый сервер добавляется в группу, а не настраивается отдельно</td></tr>
+              <tr><td>Маппинг</td><td>Ресурс 20 ТБ → хост-группа <code>db-proc</code></td><td>Тестовая среда и другие хосты этот ресурс не видят</td></tr>
+              <tr><td>Multipath</td><td>4 пути на сервер: 2 порта HBA × 2 контроллера через fabric A и fabric B</td><td>Отказ HBA, кабеля, коммутатора или контроллера не останавливает доступ; в обычной работе нагрузка идёт по всем путям</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Блочный доступ держится на договорённости, записанной в стандартах. SCSI задаёт роли и язык: хост-инициатор посылает команды вроде READ(16) и WRITE(16), таргет на порту СХД принимает их и передаёт логическому устройству с нужным LUN, а в конце возвращает статус. Эти команды едут по Fibre Channel в протоколе FCP или по обычной IP-сети в протоколе iSCSI. Для флеш-памяти появился собственный язык: NVMe-oF переносит команды и очереди NVMe в сеть, по TCP или по RDMA поверх RoCE, и во внутреннем тесте YADRO на записи по 8 КБ NVMe/RoCE выдаёт при одной и той же задержке примерно вдвое больше операций, чем FC.</p>
+        <p>Выбор протокола — это компромисс между производительностью и тем, что нужно построить в сети: FC требует отдельной сети, NVMe/RoCE — сети без потерь и определённых карт, iSCSI и NVMe/TCP довольствуются обычным Ethernet. Сверх протокола СХД решает, кто что видит: ресурс маппится на хост-группу, и его видят только её серверы. А несколько путей через две сети и два контроллера вместе с multipath на хосте превращают отказ любого элемента по дороге в короткое переключение, а не в остановку базы.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Команда READ(16) или WRITE(16) дошла до порта контроллера, и на этом протокол своё дело сделал. Но сервер ждёт статус, и от того, что СХД делает с командой между приёмом и ответом, зависит большая часть задержки, которую почувствует база процессинга. Путь команды внутри контроллера разбирает <a href="13-io-path.html">глава 13</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1: «End-to-end NVMe — от накопителей до протоколов доступа», до 50 ГБ/с для NVMe/RoCE; с. 2: «Поддерживаемые протоколы доступа: FCP, iSCSI, NVMe/TCP, NVMe/RoCE»; с. 3: лимиты NVMe-подсистем и NS-ресурсов, хостов, портов хостов, хост-групп, 16 физических портов на ресурс, «Протоколы репликации: iSCSI»; с. 5: MultiPath, «Отображение сессий от инициатора до портов контроллеров».</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 33: «Репликационная связь, только iSCSI»; слайд 39: хосты и хост-группы, «Расширенная настройка CHAP»; слайд 45: NVMe/RoCE с v4.1, выделенные порты, ConnectX-5, схемы L2 и DSCP PFC + ECN; слайд 46: график IOPS от задержки для четырёх протоколов, 8 КБ, 100 % запись, значения при 0,5 мс, версии ПО и тестовые системы в легенде.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc7143.html">RFC 7143: iSCSI (Consolidated)</a> — аннотация; §4.1 «SCSI Concepts»: инициатор, таргет, logical unit, LUN, CDB, фазы данных и ответа; §4.2.7: имена IQN; §9.2.1: обязательный CHAP.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc1994.html">RFC 1994: PPP CHAP</a> — принцип CHAP: секрет не передаётся по каналу, ответ — односторонняя хеш-функция.</li>
+          <li><a href="https://www.t10.org/drafts.htm">T10: список проектов</a> — SAM-6, SBC-4 (INCITS 506), FCP: «transport SCSI commands over the T11 Fibre Channel interface», FCP-5 (INCITS 563).</li>
+          <li><a href="https://www.t10.org/lists/op-num.htm">T10: Operation codes</a> — команды READ(16) и WRITE(16) в списке кодов операций.</li>
+          <li><a href="https://www.seagate.com/files/staticfiles/support/docs/manual/Interface%20manuals/100293068h.pdf">Seagate SCSI Commands Reference Manual, Rev. H</a> — §3.20, таблица 94: поля READ(16); примечание, что для томов больше 2 ТБ нужна READ(16); статусы GOOD и CHECK CONDITION.</li>
+          <li><a href="https://en.wikipedia.org/wiki/SCSI">SCSI (Wikipedia)</a> — история: SASI, SCSI-1 как ANSI X3.131-1986, переход набора команд на последовательные интерфейсы.</li>
+          <li><a href="https://en.wikipedia.org/wiki/World_Wide_Name">World Wide Name (Wikipedia)</a> — WWNN и WWPN, запись шестнадцатеричными байтами через двоеточие.</li>
+          <li><a href="https://nvmexpress.org/?p=4005">NVM Express: NVMe over Fabrics Architectural Overview</a> — NVMe-oF заменяет транспорт PCIe сетью, NVM subsystem, namespace, отдельный контроллер на каждый путь, RoCE среди транспортов RDMA.</li>
+          <li><a href="https://nvmexpress.org/?p=3981">NVM Express: Welcome NVMe/TCP to the NVMe-oF Family of Transports</a> — что определяет NVMe/TCP, работа в любой стандартной IP-сети.</li>
+          <li><a href="https://nvmexpress.org/specifications/">NVM Express: Specifications</a> — состав семейства: базовая спецификация и транспорты PCIe, RDMA, TCP.</li>
+          <li><a href="https://docs.netapp.com/us-en/e-series-santricity/sm-settings/nvme-overview.html">NetApp E-Series: NVMe overview</a> — subsystem, namespace как эквивалент logical unit, NSID как эквивалент LUN, NQN.</li>
+          <li><a href="https://docs.openstack.org/cinder/2026.2/common/glossary.html">OpenStack Cinder: Glossary</a> — имена IQN и NQN.</li>
+          <li><a href="https://docs.netapp.com/us-en/e-series-santricity/sm-storage/host-terminology.html">NetApp E-Series: Host terminology</a> — host, host cluster, host port identifier, собственное пространство LUN у каждого хоста.</li>
+          <li><a href="https://web.archive.org/web/2024/https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/dm_multipath/mpio_description">Red Hat: Overview of DM Multipath</a> — резервирование и производительность, active/passive и active/active, пример с 2 HBA, 2 коммутаторами SAN и 2 контроллерами.</li>
+          <li><a href="https://web.archive.org/web/2024/https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/dm_multipath/mpath_devices">Red Hat: Multipath devices</a> — без multipath каждый путь виден отдельным устройством, четыре устройства /dev/sda–sdd, имя /dev/mapper/mpathN.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 2. TATLIN.AFA снаружи: экскурсия по шасси — Как устроена СХД</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="02-afa-tour">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 2 · ~15 мин</p>
+          <h1>TATLIN.AFA снаружи: экскурсия по шасси</h1>
+          <p class="meta">Предыдущая: <a href="01-storage-basics.html">глава 1</a> · Следующая: <a href="03-cpu.html">глава 3</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>найти на фотографии TATLIN.AFA контроллеры хранения, отсеки для накопителей, блоки питания, батарейные модули, порт управления и слоты;</li>
+              <li>объяснить, что значит «шасси 2U» и какое место система займёт в стойке;</li>
+              <li>отличить верхний контроллер от нижнего и найти у каждого SLOT 0–4, хотя нижний установлен перевёрнутым;</li>
+              <li>назвать, что такое полка расширения S24N и в каком она статусе.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>В первой главе СХД была «коробкой», которая хранит данные для серверов и отдаёт их быстро и без остановок. На созвонах эту коробку обсуждают по частям: «отказал нижний контроллер», «поменяли блок питания», «карту в третьем слоте переставили», «в отсек 07 вставили новый накопитель». Чтобы такие фразы складывались в картинку, нужно один раз обойти систему вокруг и запомнить, где что находится.</p>
+        <p>Система TATLIN.AFA ставится в стойку; спереди у неё накопители, сзади питание и контроллеры, внутри спрятаны батареи и связь между контроллерами, а рядом со временем может встать полка расширения. Для каждой части достаточно знать имя, место и назначение в одной фразе, а устройство деталей разбирают следующие главы. Схема шасси — карта, к которой удобно возвращаться всякий раз, когда в разговоре всплывает конкретная деталь.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>СХД — отдельное устройство, которое хранит данные и по сети отдаёт их серверам-хостам, а накопитель — устройство, на котором данные физически лежат и сохраняются при выключении питания (<a href="01-storage-basics.html">глава 1</a>). От СХД пользователь ждёт пяти вещей: ёмкости, IOPS, пропускной способности, малой задержки и доступности (<a href="01-storage-basics.html">глава 1</a>); каждая часть шасси работает на одну или несколько из них.</p>
+        </div>
+
+        <h2>Стойка и юниты</h2>
+        <p>Серверы, сетевое оборудование и СХД в центре обработки данных не стоят на столах. Их ставят в <strong>стойку</strong> — металлический каркас с вертикальными рейками, к которым оборудование крепится горизонтальными «этажами». Стандартная стойка рассчитана на оборудование с лицевой панелью шириной 19 дюймов (482,6 мм), поэтому её называют 19-дюймовой. Ширина у всех устройств одинаковая, а различаются они высотой и глубиной.</p>
+        <p>Высоту измеряют в юнитах. <strong>Юнит (U)</strong> — единица высоты в стойке, равная 1,75 дюйма, то есть 44,45 мм; её задаёт стандарт EIA-310. На рейках стоек часто нанесены номера юнитов, и запись «сервер стоит в 24-м и 25-м юните» однозначно указывает место. Устройство высотой 2U занимает два таких этажа.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/6/60/Rack_of_Cisco_Hyperflex_HXAF_240c_M5_nodes.jpg/1280px-Rack_of_Cisco_Hyperflex_HXAF_240c_M5_nodes.jpg" alt="Стойка, в которой друг над другом установлены десять одинаковых серверов Cisco HyperFlex; на рейках вверху видны цифры 24 и 25" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Десять серверов Cisco HyperFlex HXAF240c M5 высотой 2U каждый, установленные друг над другом. В левом и правом верхних углах на рейках видны номера юнитов 24 и 25.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Rack_of_Cisco_Hyperflex_HXAF_240c_M5_nodes.jpg">Wikimedia Commons</a>, автор Btrs, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a9/Server_rack_rail_dimensions.svg/1280px-Server_rack_rail_dimensions.svg.png" alt="Чертёж рейки стойки с отверстиями и размерами 1U = 1,75 дюйма, 2U = 3,5 дюйма, 3U = 5,25 дюйма, 4U = 7 дюймов" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Рейка стойки на чертеже: на один юнит приходится три отверстия, справа отложены высоты 1U, 2U, 3U и 4U в дюймах.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Server_rack_rail_dimensions.svg">Wikimedia Commons</a>, автор Sakurambo, общественное достояние</span></figcaption>
+          </figure>
+        </div>
+
+        <p>Теперь можно прочитать габариты TATLIN.AFA из даташита: 482,4 × 88 × 901,6 мм, то есть ширина, высота и глубина. Ширина соответствует 19-дюймовой стойке. Высота 88 мм чуть меньше двух юнитов (2 × 44,45 = 88,9 мм): оборудование обычно делают немного ниже своего места, чтобы его можно было вынуть, не задевая соседей. Глубина около 90 см, поэтому YADRO указывает, что система ставится в стойку глубиной от 1000 мм. Весит она от 43 до 51,5 кг в зависимости от того, сколько в ней накопителей и карт.</p>
+
+        <p>Разницу в один юнит легко увидеть вживую — на фото ниже.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/c/cd/Dell_PowerEdge_R610_and_R720.jpg/1280px-Dell_PowerEdge_R610_and_R720.jpg" alt="Серверы Dell в стойке спереди: сверху тонкий PowerEdge R610 с серой декоративной панелью над ним и одним рядом из шести накопителей в два этажа, ниже два вдвое более высоких PowerEdge R720 с двумя рядами по четыре крупных накопителя" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: сверху сервер высотой 1U (Dell PowerEdge R610), под ним два сервера по 2U (PowerEdge R720). Ширина у всех одна и та же — от рейки до рейки, а 2U-корпус ровно вдвое выше: у R720 над двумя рядами крупных накопителей ещё остаётся полоса с кнопками, а у R610 и кнопки, и мелкие накопители умещаются в одну узкую полосу.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Dell_PowerEdge_R610_and_R720.jpg">Wikimedia Commons</a>, автор Dell Inc., CC BY-SA 2.0</span></figcaption>
+        </figure>
+
+        <h2>Шасси и две его стороны</h2>
+        <p>Все части системы собраны в одном <strong>шасси</strong> — металлическом корпусе, в котором они размещены и закреплены. YADRO называет его контроллерным шасси, потому что в нём живут контроллеры хранения; высота корпуса — 2U. У шасси две рабочие стороны. <strong>Лицевая сторона</strong> обращена к человеку, стоящему перед стойкой: на ней накопители и индикаторы. <strong>Тыльная сторона</strong> противоположна лицевой: к ней подходят кабели питания и сети, там же блоки питания и контроллеры. Обе стороны доступны для обслуживания, выдвигать шасси из стойки для замены компонентов не нужно (так это описывает презентация платформы TATLIN.X).</p>
+
+        <figure class="photo">
+          <img src="images/afa-front-bezel.jpg" alt="Шасси TATLIN.AFA спереди с декоративной панелью: треугольный узор, логотип YADRO слева, надпись TATLIN.AFA справа, по краям чёрные крепёжные уши" loading="lazy">
+          <figcaption>Так система выглядит в стойке: лицевую сторону закрывает декоративная панель (безель) с логотипом YADRO и надписью TATLIN.AFA. Слева на безеле — тёмное окошко с синими фигурами (круг и два треугольника), а на крепёжном ухе — три индикатора состояния; по краям чёрные уши, которыми шасси крепится к рейкам.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 1</span></figcaption>
+        </figure>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/f/ff/Rear_of_rack_at_NERSC_data_center_-_closeup.jpg/1280px-Rear_of_rack_at_NERSC_data_center_-_closeup.jpg" alt="Тыльная сторона стойки с открытой дверцей: друг над другом плоские серверы, на каждом синий экранчик с надписями и ряд разъёмов; к каждому сзади подходит белый сетевой кабель, кабели собраны в жгуты на липучках вдоль правого края стойки" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: так выглядит тыльная сторона обычной стойки с серверами в дата-центре (не TATLIN). Сзади у каждого корпуса разъёмы, и именно сюда подходят кабели: белые — сетевые, по одному к каждому серверу; они уложены в жгуты на липучках вдоль правой рейки, чтобы не мешать вынимать блоки. Сзади же к оборудованию подводят и кабели питания.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Rear_of_rack_at_NERSC_data_center_-_closeup.jpg">Wikimedia Commons</a>, автор Derrick Coetzee, CC0</span></figcaption>
+        </figure>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:02-afa-tour-1 -->
+<svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="02-afa-tour-1-title 02-afa-tour-1-desc" id="d-02-afa-tour-1-root">
+        <title id="02-afa-tour-1-title">Карта шасси TATLIN.AFA</title>
+        <desc id="02-afa-tour-1-desc">Лицевая сторона с 24 отсеками для накопителей, тыльная сторона с двумя блоками питания и двумя контроллерами хранения по пять слотов, а также батарейные модули и связь контроллеров внутри шасси.</desc>
+        <defs>
+      <style>
+      #d-02-afa-tour-1-root { --color-paper:   #f5f5f5;   
+      --color-ink:     #2d3142;   
+      --color-muted:   #4f5d75;   
+      --color-accent:  #eb6c36;   
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #d-02-afa-tour-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-02-afa-tour-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-02-afa-tour-1-root .diagram-container { overflow-x: visible; }</style>
+          <marker id="d-02-afa-tour-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="d-02-afa-tour-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+          <marker id="d-02-afa-tour-1-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+
+          <!-- OPTIONAL: dot-pattern background. Uncomment the <pattern> and the second <rect> below if you want the dotted paper look. -->
+          <!--
+          <pattern id="d-02-afa-tour-1-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="#2d3142" fill-opacity="0.10"/>
+          </pattern>
+          -->
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <!-- <rect width="100%" height="100%" fill="url(#d-02-afa-tour-1-dots)" opacity="0.55"/> -->
+
+        <rect x="24" y="32" width="912" height="156" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="36" y="25" width="129" height="14" fill="#f5f5f5"/>
+<text x="42" y="35" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ЛИЦЕВАЯ СТОРОНА</text>
+<rect x="48" y="60" width="128" height="108" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="60" width="128" height="108" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="112" y="104" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Индикаторы</text>
+<text x="112" y="120" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">СЛЕВА</text>
+<rect x="196" y="60" width="716" height="108" rx="6" fill="#f5f5f5"/>
+<rect x="196" y="60" width="716" height="108" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="554" y="82" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">24 отсека для накопителей</text>
+<text x="554" y="97" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">НОМЕРА 00–23 · РАЗМЕР 2,5 ДЮЙМА</text>
+<rect x="218" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="246" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="274" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="302" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="330" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="358" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="386" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="414" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="442" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="470" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="498" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="526" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="554" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="582" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="610" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="638" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="666" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="694" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="722" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="750" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="778" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="806" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="834" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="862" y="108" width="22" height="48" rx="2" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<rect x="24" y="220" width="700" height="320" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="36" y="213" width="129" height="14" fill="#f5f5f5"/>
+<text x="42" y="223" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ТЫЛЬНАЯ СТОРОНА</text>
+<rect x="48" y="252" width="140" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="252" width="140" height="128" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="118" y="312" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок питания</text>
+<text x="118" y="328" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">3200 ВТ</text>
+<rect x="48" y="396" width="140" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="396" width="140" height="128" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="118" y="456" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок питания</text>
+<text x="118" y="472" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">3200 ВТ</text>
+<rect x="208" y="252" width="496" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="208" y="252" width="496" height="128" rx="6" fill="#fdf0ea" stroke="#eb6c36" stroke-width="1.2"/>
+<text x="220" y="270" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Верхний контроллер хранения</text>
+<text x="692" y="270" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="end">5 СЛОТОВ</text>
+<rect x="220" y="280" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="312.0" y="303.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 0</text>
+<rect x="412" y="280" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="504.0" y="303.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 1</text>
+<rect x="604" y="280" width="88" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="648.0" y="303.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 2</text>
+<rect x="220" y="328" width="112" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="276.0" y="351.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 3</text>
+<rect x="340" y="328" width="240" height="40" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="460.0" y="345" fill="#2d3142" font-size="11.5" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Центральная панель</text>
+<text x="460.0" y="359" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">СЕТЬ · USB · КНОПКИ</text>
+<rect x="588" y="328" width="104" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="640.0" y="351.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 4</text>
+<rect x="208" y="396" width="496" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="208" y="396" width="496" height="128" rx="6" fill="#fdf0ea" stroke="#eb6c36" stroke-width="1.2"/>
+<text x="220" y="414" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Нижний контроллер хранения</text>
+<text x="692" y="414" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="end">ПЕРЕВЁРНУТ</text>
+<rect x="220" y="424" width="104" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="272.0" y="447.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 4</text>
+<rect x="332" y="424" width="240" height="40" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="452.0" y="441" fill="#2d3142" font-size="11.5" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Центральная панель</text>
+<text x="452.0" y="455" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">СЕТЬ · USB · КНОПКИ</text>
+<rect x="580" y="424" width="112" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="636.0" y="447.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 3</text>
+<rect x="220" y="472" width="88" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="264.0" y="495.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 2</text>
+<rect x="316" y="472" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="408.0" y="495.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 1</text>
+<rect x="508" y="472" width="184" height="40" rx="4" fill="#ffffff" stroke="#7a8399" stroke-width="0.8"/>
+<text x="600.0" y="495.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">SLOT 0</text>
+<rect x="744" y="220" width="192" height="320" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="756" y="213" width="107" height="14" fill="#f5f5f5"/>
+<text x="762" y="223" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ВНУТРИ ШАССИ</text>
+<rect x="764" y="252" width="152" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="764" y="252" width="152" height="64" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="840" y="282" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Батарейный</text>
+<text x="840" y="298" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">модуль</text>
+<rect x="764" y="332" width="152" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="764" y="332" width="152" height="64" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="840" y="362" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Батарейный</text>
+<text x="840" y="378" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">модуль</text>
+<rect x="764" y="412" width="152" height="112" rx="6" fill="#f5f5f5"/>
+<rect x="764" y="412" width="152" height="112" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="840" y="452" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Связь</text>
+<text x="840" y="468" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">контроллеров</text>
+<text x="840" y="488" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">200 ГБИТ/С</text>
+<text x="840" y="502" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">БЕЗ КАБЕЛЕЙ</text>
+
+      </svg>
+<!-- /DIAGRAM:02-afa-tour-1 -->
+          </div>
+          <figcaption>Карта шасси TATLIN.AFA: 24 отсека на лицевой стороне, два блока питания и два контроллера на тыльной, батарейные модули и связь контроллеров внутри. Нумерация слотов нижнего контроллера зеркальная, потому что он установлен перевёрнутым.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,24,912,166"><strong>Лицевая сторона.</strong> Обращена к человеку, стоящему перед стойкой; в стойке её закрывает безель с логотипом YADRO. Здесь накопители и индикаторы, и для их обслуживания шасси не нужно выдвигать из стойки.</li>
+            <li data-box="24,212,700,330"><strong>Тыльная сторона.</strong> К ней подходят кабели питания и сети. Она делится на две неравные части: слева блоки питания, справа, на большей части ширины, два контроллера хранения.</li>
+            <li data-box="744,212,192,330"><strong>Внутри шасси.</strong> Две части системы, которые снаружи почти не видны: батарейные модули и связь между контроллерами. На карте шасси их место всё равно нужно знать.</li>
+            <li data-box="194,58,720,112"><strong>24 отсека.</strong> Гнёзда, в которые накопитель вставляется спереди в собственной рамке-салазках, без разборки корпуса; над каждым отсеком свой индикатор. Номер отсека — адрес накопителя в разговоре: «отсек 07» однозначен. По даташиту ставится от 12 до 24 накопителей, при накопителях по 30 ТБ — до 720 ТБ.</li>
+            <li data-box="46,250,144,132"><strong>Блок питания.</strong> Модуль, который получает ток из электросети стойки и превращает его в питание для всех компонентов шасси. Мощность 3200 Вт; у блока видны вентилятор, разъём для кабеля питания, индикатор и оранжевая ручка.</li>
+            <li data-box="46,394,144,132"><strong>Второй блок питания.</strong> Блоки работают по схеме 1+1: системе хватает одного, второй стоит на случай отказа первого. Отказ одного блока не останавливает систему.</li>
+            <li data-box="206,250,500,132"><strong>Верхний контроллер хранения.</strong> Отдельный компьютер внутри шасси: принимает запросы от хостов, решает, куда и как записать данные, и работает с накопителями. Ему доступны все накопители в отсеках.</li>
+            <li data-box="218,278,188,44"><strong>SLOT 0 верхнего контроллера.</strong> Слот — гнездо для съёмной платы с сетевыми разъёмами, через которую контроллер подключается к серверам и другому оборудованию. У верхнего контроллера SLOT 0 — левый верхний; на рендере у этой широкой панели четыре разъёма.</li>
+            <li data-box="338,326,244,44"><strong>Центральная панель.</strong> Всё, что на тыльной стороне не подписано SLOT: management-модуль с сетевым разъёмом для управления и сетевой и USB-разъём для сервиса. Через порт управления работают веб-интерфейс, командная строка и программный интерфейс, а данные серверов через него не ходят; по даташиту таких разъёмов 2 × 1 Гбит/с на шасси.</li>
+            <li data-box="206,394,500,132"><strong>Нижний контроллер хранения.</strong> Такой же компьютер, как верхний, с тем же доступом ко всем накопителям. Он установлен перевёрнутым: надписи на нём читаются вверх ногами, а порядок слотов зеркальный.</li>
+            <li data-box="506,470,188,44"><strong>SLOT 0 нижнего контроллера.</strong> Из-за перевёрнутой установки он находится в правом нижнем углу тыльной стороны. Когда говорят «SLOT 0 нижнего контроллера», искать нужно здесь, а не под SLOT 0 верхнего.</li>
+            <li data-box="762,250,156,68"><strong>Батарейный модуль.</strong> Блок аккумуляторов, который защищает данные в памяти контроллеров от потери электропитания. В этой памяти лежат и данные, уже принятые от хостов, но ещё не записанные на накопители.</li>
+            <li data-box="762,330,156,68"><strong>Второй батарейный модуль.</strong> Одна батарея способна поддержать оба контроллера. Поэтому обслуживание одной батареи не мешает работе системы.</li>
+            <li data-box="762,410,156,116"><strong>Связь контроллеров.</strong> Контроллеры постоянно обмениваются данными друг с другом, и канал между ними проходит внутри шасси со скоростью 200 Гбит/с. Поэтому на тыльной стороне нет ни одного кабеля между верхним и нижним контроллером.</li>
+          </ul>
+        </figure>
+
+        <h2>Двадцать четыре отсека спереди</h2>
+        <p>Если снять безель, за ним окажется ряд из 24 отсеков. <strong>Отсек для накопителя</strong> — гнездо в шасси, в которое накопитель вставляется спереди в собственной рамке-салазках, без разборки корпуса. Отсеки в TATLIN.AFA рассчитаны на накопители размером 2,5 дюйма, установленные вертикально, и пронумерованы с 00; над каждым отсеком есть свой индикатор. Номер отсека — тот самый адрес, по которому в разговоре указывают конкретный накопитель: «отсек 07» однозначен, «седьмой слева» — нет.</p>
+
+        <figure class="photo">
+          <img src="images/afa-front-drive-bays.jpg" alt="Фрагмент лицевой стороны без безеля: вертикальные отсеки с накопителями, подписанные 00, 01, 02 и далее до 10, над каждым зелёный индикатор; слева на ухе три индикатора" loading="lazy">
+          <figcaption>Лицевая сторона без безеля: накопители стоят вертикально, над каждым отсеком — его номер (00, 01, 02…) и зелёный индикатор. Слева на ухе шасси — те же три индикатора состояния, что видны и через безель.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 10</span></figcaption>
+        </figure>
+
+        <p>Минимальная конфигурация по даташиту — 12 накопителей, максимальная — 24, то есть часть отсеков может стоять пустой и заполняться при росте данных. От числа и объёма накопителей прямо зависит ёмкость: при самых крупных накопителях по 30 ТБ шасси вмещает до 720 ТБ.</p>
+
+        <h2>Что находится сзади</h2>
+        <p>Сзади шасси делится на две неравные части. Слева друг над другом стоят два <strong>блока питания</strong> — модули, которые получают ток из электросети стойки и превращают его в то питание, на котором работают все компоненты шасси. У каждого блока видны вентилятор, разъём для кабеля питания, индикатор и оранжевая ручка, за которую блок вынимают. Мощность каждого — 3200 Вт, и по даташиту они работают по схеме 1+1: системе хватает одного, второй стоит на случай отказа первого.</p>
+        <p>Справа, занимая большую часть ширины, тоже друг над другом стоят два <strong>контроллера хранения</strong> — отдельных компьютера внутри шасси, которые принимают запросы от хостов, решают, куда и как записать данные, и работают с накопителями. Оба контроллера имеют доступ ко всем накопителям в отсеках.</p>
+
+        <figure class="photo">
+          <img src="images/afa-rear-ports.jpg" alt="Тыльная сторона TATLIN.AFA прямо: слева два блока питания друг над другом, справа два контроллера; на верхнем надписи SLOT 0, SLOT 1, SLOT 2 сверху, SLOT 3 и SLOT 4 по бокам центральной панели; на нижнем надписи перевёрнуты" loading="lazy">
+          <figcaption>Тыльная сторона. Слева — два блока питания. Справа — верхний контроллер (верхний ряд: SLOT 0, SLOT 1, SLOT 2; нижний ряд: SLOT 3, центральная панель, SLOT 4) и под ним нижний, у которого те же надписи перевёрнуты: SLOT 0 у него справа внизу.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 23</span></figcaption>
+        </figure>
+
+        <h3>Слоты и центральная панель</h3>
+        <p>Каждый контроллер выглядит с тыла одинаково: пять прямоугольных гнёзд с надписями SLOT 0 — SLOT 4 и между ними центральная панель с несколькими разъёмами и кнопками. Слот здесь — гнездо, в которое вставляется съёмная плата с сетевыми разъёмами; через такие платы контроллер подключается к серверам и к другому оборудованию. Слоты стоят в два ряда. В верхнем ряду SLOT 0 и SLOT 1 — широкие панели, на рендере выше (так называют компьютерное изображение модели, а не фотографию) у каждой по четыре разъёма, а SLOT 2 уже, с двумя разъёмами. В нижнем ряду SLOT 3 и SLOT 4 — небольшие панели по обе стороны от центральной панели, по два разъёма, и разъёмы у них заметно крупнее. Какой слот под какую плату, в материалах YADRO не указано. По презентации, один из пяти слотов зарезервирован под подключение полок расширения S24N, которые планируются; о них в конце главы.</p>
+        <p>Нижний контроллер установлен перевёрнутым: надписи на нём читаются вверх ногами, и порядок слотов зеркальный. У верхнего контроллера SLOT 0 — левый верхний, у нижнего — правый нижний. Когда коллега говорит «SLOT 0 нижнего контроллера», искать нужно в правом нижнем углу тыльной стороны, а не под SLOT 0 верхнего.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="images/afa-rear-redundancy.jpg" alt="Тыльная сторона TATLIN.AFA прямо в другой конфигурации плат: в SLOT 0, SLOT 1 и SLOT 2 по два разъёма" loading="lazy">
+            <figcaption>Та же тыльная сторона с другим набором плат: в SLOT 0 и SLOT 1 по два разъёма вместо четырёх на предыдущем рендере. Расположение слотов и центральной панели не меняется, меняется только содержимое слотов.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 20</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="images/afa-rear-iso.jpg" alt="Шасси TATLIN.AFA сзади под углом: слева два блока питания, справа два контроллера с оранжевыми ручками" loading="lazy">
+            <figcaption>Вид сзади под углом: видно, что блоки питания и контроллеры заполняют всю высоту 2U, а сверху шасси закрыто сплошной крышкой.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 19</span></figcaption>
+          </figure>
+        </div>
+
+        <p>Всё, что на тыльной стороне контроллера не подписано SLOT, относится к центральной панели. По презентации, у каждого контроллера есть management-модуль с сетевым разъёмом для управления, а также сетевым и USB-разъёмом для сервиса, и эти разъёмы находятся именно здесь. <strong>Порт управления</strong> — сетевой разъём, через который администратор подключается к самой СХД, чтобы настроить её и следить за состоянием: через него работают веб-интерфейс, командная строка и программный интерфейс для скриптов. Даташит указывает для управления 2 разъёма по 1 Гбит/с на шасси. Данные серверов банка через порт управления не ходят, для них предназначены платы в слотах. Сервисные разъёмы рядом нужны инженерам поддержки.</p>
+
+        <h2>Что спрятано внутри шасси</h2>
+        <p>Две части системы снаружи почти не видны, но на карте шасси их место нужно знать. Первая — <strong>батарейный модуль</strong>, блок аккумуляторов, который, по формулировке YADRO, защищает данные в памяти контроллеров от потери электропитания. В этой памяти лежат и данные, уже принятые от хостов, но ещё не записанные на накопители. Модулей два, и по презентации одна батарея способна поддержать оба контроллера, поэтому обслуживание одной батареи не мешает работе системы.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="images/afa-psu-battery.jpg" alt="Блок питания с вентилятором, разъёмом и оранжевой ручкой, а за ним длинный модуль с двумя рядами цилиндрических элементов" loading="lazy">
+            <figcaption>Слайд о батарейных модулях: спереди — блок питания (вентилятор, разъём питания, ручка), за ним в глубину уходит длинный модуль с двумя рядами цилиндрических аккумуляторных элементов.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 21</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="images/afa-battery-module.jpg" alt="Батарейный модуль отдельно: удлинённый корпус с цилиндрическими элементами, вентиляторами на одном конце и оранжевой ручкой на другом" loading="lazy">
+            <figcaption>Батарейный модуль отдельно: удлинённый корпус с цилиндрическими элементами внутри, на одном конце вентиляторы и разъём, на другом — оранжевая ручка.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 21</span></figcaption>
+          </figure>
+        </div>
+
+        <p>Вторая — связь между контроллерами. Контроллеры постоянно обмениваются данными друг с другом, и в TATLIN.AFA этот канал проходит внутри шасси со скоростью 200 Гбит/с. На тыльной стороне нет ни одного кабеля, соединяющего верхний контроллер с нижним.</p>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>На созвонах звучат имена <code>manbat</code> и <code>manfab</code>. Это внутреннее название команды; точное значение уточните у коллег. Сам приём распространён: в команде любого производителя у плат и модулей шасси, кроме названий из даташита, есть короткие рабочие имена, и по ним в разговоре отличают одну деталь от другой. Чему именно соответствуют <code>manbat</code> и <code>manfab</code>, из этого не следует. Когда будете уточнять, попросите показать место каждого имени на карте шасси из этой главы: лицевая сторона, тыльная или внутри шасси.</p>
+        </div>
+
+        <h2>Полка расширения S24N</h2>
+        <p>24 отсека ограничивают ёмкость одного шасси. Чтобы добавить накопители, к СХД подключают <strong>полку расширения</strong> — отдельное шасси с дополнительными отсеками для накопителей, которое ставится в ту же стойку и подключается к контроллерному шасси. Для TATLIN.AFA такая полка называется S24N, и она планируется в версии 5.0: в даташите она помечена как функциональность из плана развития продукта.</p>
+        <p>По даташиту S24N — шасси 2U с 24 отсеками, двумя собственными контроллерами и двумя блоками питания по 2000 Вт. К контроллерному шасси она подключается напрямую двумя каналами по 200 Гбит/с. К одной системе можно подключить до двух полок, и тогда накопителей становится до 72, а ёмкость растёт до 2 ПБ.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="images/s24n-front-iso.jpg" alt="Полка расширения S24N спереди под углом, с таким же треугольным безелем, как у контроллерного шасси" loading="lazy">
+            <figcaption>Полка S24N спереди (планируется в v5.0): безель с тем же треугольным узором, что у контроллерного шасси, но слева на нём нет тёмного окошка с синими кнопками-фигурами (кругом и треугольниками), которое есть у контроллерного шасси.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 24</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="images/s24n-rear-iso.jpg" alt="Полка расширения S24N сзади под углом: слева два блока питания, справа два модуля с разъёмами и оранжевыми ручками" loading="lazy">
+            <figcaption>Полка S24N сзади: тот же порядок, что у контроллерного шасси, — два блока питания слева и два контроллера полки справа.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 24</span></figcaption>
+          </figure>
+        </div>
+
+        <h2>Состав коробки в карточке инсталляции</h2>
+        <p>В карточке инсталляции банка из <a href="01-storage-basics.html">главы 1</a> пока были только требования базы процессинга карт. Теперь в неё добавляется состав коробки, которую банк ставит в стойку: что физически приезжает и сколько места занимает.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Шасси</td><td>2U; 482,4 × 88 × 901,6 мм; 43–51,5 кг</td><td>Занимает два юнита; нужна стойка глубиной от 1000 мм</td></tr>
+              <tr><td>Контроллеры хранения</td><td>2, друг над другом, нижний перевёрнут</td><td>Два компьютера обслуживают запросы серверов БД, оба видят все накопители</td></tr>
+              <tr><td>Отсеки для накопителей</td><td>24, размер 2,5 дюйма, с лицевой стороны</td><td>Место под накопители: от 12 до 24 штук в одном шасси</td></tr>
+              <tr><td>Блоки питания</td><td>2 × 3200 Вт, схема 1+1</td><td>Отказ одного блока не останавливает систему</td></tr>
+              <tr><td>Батарейные модули</td><td>2, одного достаточно для обоих контроллеров</td><td>Данные в памяти контроллеров защищены от потери электропитания</td></tr>
+              <tr><td>Слоты</td><td>5 на контроллер (SLOT 0–4), один зарезервирован под полки S24N, которые планируются</td><td>Место для плат, через которые подключаются серверы банка</td></tr>
+              <tr><td>Порт управления</td><td>2 × 1 Гбит/с на шасси</td><td>Администраторы банка настраивают СХД и следят за ней отдельно от данных</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Полок расширения в карточке нет: базе процессинга хватает одного шасси на 24 отсека, а S24N пока только планируется.</p>
+
+        <h2>Итоги главы</h2>
+        <p>TATLIN.AFA — это одно шасси высотой 2U в 19-дюймовой стойке. Спереди у него 24 пронумерованных отсека для накопителей, сзади слева два блока питания, справа два контроллера хранения друг над другом, причём нижний перевёрнут и его SLOT 0 оказывается в правом нижнем углу. У каждого контроллера пять слотов для плат подключения и центральная панель с портом управления, а внутри шасси спрятаны два батарейных модуля и канал между контроллерами без внешних кабелей.</p>
+        <p>С этой картой фразы вроде «заменили верхний блок питания» или «переставили плату из SLOT 2 нижнего контроллера» превращаются в конкретное место на тыльной стороне. Схема шасси из этой главы удобна как шпаргалка: на ней у каждой части есть своё место и своё соседство.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Снаружи контроллер хранения — это металлический модуль с пятью слотами и панелью разъёмов, а работа, ради которой он существует, происходит внутри. Чтобы понять, откуда у системы 2 000 000 IOPS и что ограничивает её скорость, нужно открыть контроллер и начать с той детали, которая выполняет всю его логику, — <a href="03-cpu.html">с процессора</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — страница 5–6 «Характеристики контроллерного шасси»: 2U, 24 отсека 2,5", блоки питания 2 × 3200 Вт 1+1, сеть управления 2 × 1 Гбит/с, габариты и масса; страница 6 — полка S24N.</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация YADRO TATLIN.AFA</a> — слайды 17–24: платформа TATLIN.X, состав контроллерного шасси, стойка 1000+ мм, батарейные модули, 5 слотов и management-модуль, расположение разъёмов, полка S24N.</li>
+          <li><a href="https://en.wikipedia.org/wiki/Rack_unit">Rack unit (Wikipedia)</a> — определение юнита 1,75 дюйма = 44,45 мм и ссылка на стандарт EIA-310.</li>
+          <li><a href="https://en.wikipedia.org/wiki/19-inch_rack">19-inch rack (Wikipedia)</a> — ширина панели 482,6 мм и почему оборудование делают немного ниже n × 1,75 дюйма.</li>
+          <li><a href="https://www.cisco.com/c/en/us/products/collateral/hyperconverged-infrastructure/hyperflex-hx-series/datasheet-c78-736784.html">Cisco HyperFlex HX240c M5 Data Sheet</a> — высота сервера 2RU для фотографии стойки.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

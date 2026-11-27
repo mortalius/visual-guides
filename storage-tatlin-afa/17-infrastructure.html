@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 17. СХД в инфраструктуре: виртуализация и репликация — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="17-infrastructure">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 17 · ~20 мин</p>
+          <h1>СХД в инфраструктуре: виртуализация и репликация</h1>
+          <p class="meta">Предыдущая: <a href="16-failures-recovery.html">глава 16</a> · Следующая: <a href="18-synthesis.html">глава 18</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, как гипервизор делит один сервер на виртуальные машины и почему их диски лежат в датасторе на одном ресурсе СХД;</li>
+              <li>описать, что делает CSI-драйвер, когда приложению в Kubernetes нужен том;</li>
+              <li>объяснить, от какой проблемы защищает QoS на уровне ресурсов;</li>
+              <li>сравнить синхронную и асинхронную репликацию по добавке к задержке и по возможной потере данных;</li>
+              <li>прочитать требования «RPO 15 мин» и «RTO» и сопоставить их с асинхронной репликацией TATLIN.AFA.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Прошлая глава закончилась на отказах, которые не переживёт ни одна коробка: пожар, затопление, отключение всего дата-центра. Снапшоты живут в том же пуле (<a href="15-pools-thin.html">глава 15</a>), контроллеры стоят в одном шасси, и если пропадает площадка, пропадает всё сразу. Защита от такой беды лежит уже за пределами СХД: нужна вторая СХД в другом месте и постоянно обновляемая копия данных на ней.</p>
+        <p>Вторая сторона той же темы — кто вообще пользуется СХД. Банку нужна не только база процессинга: рядом работают тестовая среда на виртуальных машинах и, возможно, приложения в Kubernetes. Все они берут ресурсы из одного пула и ходят через одни и те же порты. Глава рассматривает СХД как общий ресурс инфраструктуры: как её делят между собой многие потребители на одной площадке и как её данные получают копию на второй.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Хост видит ресурс СХД как свой накопитель с пронумерованными блоками; в TATLIN ресурсом называется том (<a href="11-block-file-access.html">глава 11</a>). Хост-группа позволяет отдать один ресурс нескольким серверам одним маппингом, iSCSI переносит команды SCSI по обычной IP-сети, а multipath собирает несколько путей к ресурсу в одно устройство (<a href="12-access-protocols.html">глава 12</a>). Снапшот — копия ресурса на момент времени, клон — снапшот, в который можно писать; оба живут в том же пуле, что и сам ресурс (<a href="15-pools-thin.html">глава 15</a>).</p>
+        </div>
+
+        <h2>Один сервер — много машин</h2>
+        <p>Физический сервер с двумя процессорами и сотнями гигабайт памяти редко загружен одной программой целиком. Поэтому его делят: <strong>виртуализация</strong> — программная технология, которая позволяет одной аппаратной платформе одновременно работать как несколько независимых систем; так её определяет словарь SNIA. Это похоже на многоквартирный дом: фундамент и стены общие, а у каждой квартиры свой замок и свой счётчик.</p>
+        <p>Каждая такая система — <strong>виртуальная машина</strong> (ВМ), то есть программная модель компьютера со своими процессором, памятью, диском и сетевой картой, внутри которой работает обычная операционная система. Создаёт и обслуживает ВМ <strong>гипервизор</strong> — программа, которая работает прямо на физическом сервере, делит между ВМ его ядра, память и устройства и не даёт одной ВМ заглянуть в другую. Документация KVM, гипервизора, встроенного в Linux, описывает результат так: с ним на одном сервере работают несколько ВМ с обычными Linux или Windows, и у каждой ВМ своё виртуальное оборудование — сетевая карта, диск, видеоадаптер.</p>
+        <p>Одна из платформ виртуализации — VMware vSphere, гипервизор которой называется ESXi. Даташит TATLIN.AFA перечисляет поддерживаемые платформы: VMware vSphere 7.x и 8.x, РЕД ОС Виртуализация, Альт Сервер Виртуализация, ECP Veil/SE, zVirt 3.x/4.x, Горизонт ВС и BASIS (DE). Тот же KVM лежит и под российской zVirt: она опирается на open-source платформу oVirt, а oVirt построен на гипервизоре KVM.</p>
+        <p>Для СХД важно, где лежит диск ВМ. Если он лежит на накопителе внутри сервера, ВМ привязана к этому серверу и погибает вместе с ним. Если диск ВМ лежит на СХД, его видят все серверы кластера, и ВМ можно запустить на любом из них. Поэтому платформы виртуализации — один из главных потребителей СХД. Для такой нагрузки YADRO приводит отдельную цифру: на профиле «виртуализация» (операции по 32 КБ, 50 % чтения) TATLIN.AFA выдаёт 500 000 IOPS (слайд 48 презентации).</p>
+
+        <h2>Файловая система поверх ресурса</h2>
+        <p>Отдавать каждой ВМ отдельный ресурс СХД неудобно: ВМ сотни, они появляются и исчезают каждый день. Гипервизор поступает иначе. Он берёт один большой ресурс, размечает на нём свою файловую систему и хранит диски ВМ как файлы. <strong>Датастор</strong> — такое хранилище гипервизора: по документации vSphere, это логический контейнер, похожий на файловую систему, который скрывает устройство физического хранения и даёт единый способ хранить файлы ВМ. Каждая ВМ в датасторе — набор файлов в отдельном каталоге, а её диск для гостевой операционной системы выглядит как обычный накопитель.</p>
+        <p>На блочных ресурсах vSphere размечает датастор в формате VMFS. Главное его свойство — VMFS кластерная файловая система: по документации VMware, с одним датастором VMFS могут одновременно работать несколько хостов ESXi. Обычная файловая система рассчитана на одного хозяина тома и испортилась бы, если бы в неё одновременно писали два сервера. VMFS договаривается о доступе через блокировки на самом томе, и правило VMware простое: один датастор VMFS на один LUN.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:17-infrastructure-1 -->
+<svg viewBox="0 0 960 408" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="17-infrastructure-1-title 17-infrastructure-1-desc" id="d-17-infrastructure-1-root">
+<title id="17-infrastructure-1-title">Стек виртуализации: от виртуальной машины до ресурса СХД</title>
+<desc id="17-infrastructure-1-desc">Виртуальные машины работают поверх гипервизора на нескольких серверах; их диски — файлы в датасторе VMFS, который размечен на одном ресурсе (LUN) TATLIN.AFA, доступном всем серверам через сеть хранения с multipath.</desc>
+<defs>
+      <style>
+      #d-17-infrastructure-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-17-infrastructure-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-17-infrastructure-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-17-infrastructure-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-17-infrastructure-1-17-infrastructure-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-1-17-infrastructure-1-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-1-17-infrastructure-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-17-infrastructure-1-17-infrastructure-1-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+
+
+
+<rect x="48" y="32" width="864" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="32" width="864" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="68" y="68" fill="#7a8399" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="start">05</text>
+<text x="104" y="69" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Виртуальные машины</text>
+<text x="892" y="68" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="end">у каждой ВМ свои ОС и диск</text>
+<rect x="346" y="48" width="56" height="32" rx="4" fill="#2d3142" fill-opacity="0.04" stroke="#7a8399" stroke-width="0.8"/>
+<text x="374.0" y="68" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif" text-anchor="middle">ВМ 1</text>
+<rect x="414" y="48" width="56" height="32" rx="4" fill="#2d3142" fill-opacity="0.04" stroke="#7a8399" stroke-width="0.8"/>
+<text x="442.0" y="68" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif" text-anchor="middle">ВМ 2</text>
+<rect x="482" y="48" width="56" height="32" rx="4" fill="#2d3142" fill-opacity="0.04" stroke="#7a8399" stroke-width="0.8"/>
+<text x="510.0" y="68" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif" text-anchor="middle">ВМ 3</text>
+<rect x="550" y="48" width="56" height="32" rx="4" fill="#2d3142" fill-opacity="0.04" stroke="#7a8399" stroke-width="0.8"/>
+<text x="578.0" y="68" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif" text-anchor="middle">ВМ 4</text>
+<rect x="48" y="104" width="864" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="104" width="864" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="68" y="140" fill="#7a8399" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="start">04</text>
+<text x="104" y="141" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Гипервизор</text>
+<text x="892" y="140" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="end">ESXi на каждом сервере</text>
+<rect x="356" y="120" width="112" height="32" rx="4" fill="#2d3142" fill-opacity="0.04" stroke="#7a8399" stroke-width="0.8"/>
+<text x="412.0" y="140" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif" text-anchor="middle">сервер 1</text>
+<rect x="484" y="120" width="112" height="32" rx="4" fill="#2d3142" fill-opacity="0.04" stroke="#7a8399" stroke-width="0.8"/>
+<text x="540.0" y="140" fill="#2d3142" font-size="11.5" font-family="'Geist', sans-serif" text-anchor="middle">сервер 2</text>
+<rect x="48" y="176" width="864" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="176" width="864" height="64" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<text x="68" y="212" fill="#eb6c36" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="start">03</text>
+<text x="104" y="213" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Датастор VMFS</text>
+<text x="892" y="212" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="end">диски ВМ = файлы; один датастор на LUN</text>
+<rect x="48" y="248" width="864" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="248" width="864" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="68" y="284" fill="#7a8399" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="start">02</text>
+<text x="104" y="285" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Сеть хранения</text>
+<text x="892" y="284" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="end">iSCSI или FC · multipath</text>
+<rect x="48" y="320" width="864" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="320" width="864" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<text x="68" y="356" fill="#7a8399" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="start">01</text>
+<text x="104" y="357" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Ресурс (LUN) в TATLIN.AFA</text>
+<text x="892" y="356" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="end">тонкий ресурс в пуле</text>
+</svg>
+<!-- /DIAGRAM:17-infrastructure-1 -->
+          </div>
+          <figcaption>Стек виртуализации: ВМ работают на гипервизорах нескольких серверов, их диски — файлы в одном датасторе VMFS, а датастор лежит на одном ресурсе TATLIN.AFA.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="46,30,868,68"><strong>Виртуальные машины.</strong> Программные модели компьютера со своими процессором, памятью, диском и сетевой картой, внутри каждой работает обычная операционная система. Гипервизор не даёт одной ВМ заглянуть в другую.</li>
+            <li data-box="46,102,868,68"><strong>Гипервизор.</strong> Программа, которая работает прямо на физическом сервере и делит между ВМ его ядра, память и устройства. В VMware vSphere это ESXi; TATLIN.AFA поддерживает и другие платформы, например zVirt, построенную на KVM.</li>
+            <li data-box="46,174,868,68"><strong>Датастор VMFS.</strong> Кластерная файловая система: с одним датастором одновременно работают несколько хостов ESXi и договариваются о доступе через блокировки на самом томе. Каждая ВМ в нём — набор файлов в отдельном каталоге.</li>
+            <li data-box="46,246,868,68"><strong>Сеть хранения.</strong> По ней идут команды SCSI к блокам ресурса. Каждый сервер ESXi видит один и тот же LUN, обычно по нескольким путям, которые multipath собирает в одно устройство (глава 12).</li>
+            <li data-box="46,318,868,68"><strong>Ресурс (LUN) в TATLIN.AFA.</strong> Один большой ресурс вместо отдельного на каждую ВМ: ВМ сотни, и они появляются и исчезают каждый день. СХД ничего не знает о ВМ, файлах и блокировках и обслуживает блоки одного ресурса; правило VMware — один датастор VMFS на один LUN.</li>
+            <li data-box="344,46,264,36"><strong>ВМ 1–4.</strong> Их диски лежат на СХД, а не на накопителях внутри сервера, поэтому ВМ не погибает вместе с сервером и запускается на любом сервере кластера. На профиле «виртуализация» (32 КБ, 50 % чтения) TATLIN.AFA выдаёт 500 000 IOPS.</li>
+            <li data-box="354,118,244,36"><strong>Серверы 1 и 2.</strong> Все серверы ESXi кластера собраны в одну хост-группу, и ресурс замаплен на неё целиком. Так каждый сервер получает доступ к одному датастору одним маппингом.</li>
+          </ul>
+        </figure>
+
+        <p>Со стороны СХД это знакомая картина из главы 12. Все серверы ESXi кластера собраны в одну хост-группу, ресурс замаплен на неё целиком, и каждый сервер видит один и тот же LUN, обычно по нескольким путям через multipath. СХД ничего не знает о ВМ: она обслуживает команды SCSI к блокам одного ресурса, а файлы, каталоги и блокировки — работа гипервизора.</p>
+
+        <h3>Тестовая среда банка на клонах</h3>
+        <p>Банк держит тестовую среду на VMware: разработчики проверяют новые версии процессинга на копии настоящей базы. Копировать 20 ТБ каждую ночь не нужно. В главе 15 клон ресурса создаётся из снапшота мгновенно и сначала занимает только место под изменения, а функция Refresh обновляет клон до более свежего снапшота с сохранением LUN ID. Клон замаплен на хост-группу тестовых серверов ESXi и подключён к ним по iSCSI через порты Ethernet 25 Гбит/с. Клон — копия тома базы, а не датастор, поэтому гипервизор отдаёт его тестовой ВМ целиком: в vSphere такое прямое подключение LUN к ВМ называется Raw Device Mapping (RDM). После Refresh тестовая ВМ базы видит тот же LUN, но уже со вчерашними данными, и перенастраивать её не нужно.</p>
+
+        <h2>Kubernetes просит тома сам</h2>
+        <p>Контейнер — изолированная программа со своими библиотеками, которая запускается на общей операционной системе сервера и, в отличие от ВМ, не несёт собственной операционной системы. Kubernetes — система оркестрации контейнеров, то есть программа, которая сама размещает контейнеры по серверам кластера и следит за их работой. Контейнеры появляются и исчезают постоянно, и базе данных в контейнере нужен том, который переживёт перезапуск. Просить администратора СХД вручную создать ресурс и замапить его на нужный сервер при каждом таком событии невозможно.</p>
+        <p>Задачу решает <strong>CSI</strong> (Container Storage Interface) — стандартный интерфейс, через который системы оркестрации контейнеров вроде Kubernetes подключают к своим нагрузкам произвольные СХД; так его определяет документация Kubernetes. Цель спецификации CSI — чтобы производитель СХД написал драйвер один раз и тот работал во всех системах оркестрации, которые поддерживают CSI. Драйвер состоит из двух частей: Controller Plugin может работать где угодно и управляет СХД, а Node Plugin работает на каждом сервере, где том подключается.</p>
+        <p>Со стороны приложения всё начинается с заявки. Разработчик описывает PersistentVolumeClaim (PVC) — заявку на том нужного размера из класса хранения, который настроил администратор и в котором указан драйвер. По документации Kubernetes, при таком динамическом выделении том создаётся автоматически в ответ на заявку, и администратору не нужно готовить тома заранее.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:17-infrastructure-4 -->
+<svg viewBox="0 0 960 404" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="17-infrastructure-4-title 17-infrastructure-4-desc" id="d-17-infrastructure-4-root">
+<title id="17-infrastructure-4-title">Как CSI-драйвер выполняет заявку на том</title>
+<desc id="17-infrastructure-4-desc">Kubernetes передаёт заявку PVC драйверу CSI; Controller Plugin создаёт ресурс на СХД и открывает к нему доступ серверу, затем Node Plugin на этом сервере подключает том к контейнеру.</desc>
+<defs>
+      <style>
+      #d-17-infrastructure-4-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-17-infrastructure-4-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-17-infrastructure-4-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-17-infrastructure-4-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-17-infrastructure-4-17-infrastructure-4-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-4-17-infrastructure-4-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-4-17-infrastructure-4-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-17-infrastructure-4-17-infrastructure-4-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="120" y1="88" x2="120" y2="388" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="360" y1="88" x2="360" y2="388" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="600" y1="88" x2="600" y2="388" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="840" y1="88" x2="840" y2="388" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="116" y="128" width="8" height="188" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="356" y="132" width="8" height="128" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="596" y="164" width="8" height="44" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="596" y="244" width="8" height="12" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="836" y="304" width="8" height="68" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<path d="M 124,136 H 352" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-4-17-infrastructure-4-arrow)"/>
+<path d="M 364,168 H 592" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#d-17-infrastructure-4-17-infrastructure-4-arrow-accent)"/>
+<path d="M 596,204 H 368" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-17-infrastructure-4-17-infrastructure-4-arrow)"/>
+<path d="M 364,248 H 592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-4-17-infrastructure-4-arrow)"/>
+<path d="M 124,312 H 832" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-4-17-infrastructure-4-arrow)"/>
+<path d="M 836,336 H 800 Q 792,336 792,344 V 352 Q 792,360 800,360 H 832" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-4-17-infrastructure-4-arrow)"/>
+<rect x="185.7" y="117" width="108.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="240" y="126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · ЗАЯВКА PVC</text>
+<rect x="411.9" y="149" width="136.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="158" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · СОЗДАТЬ РЕСУРС</text>
+<rect x="418.8" y="185" width="122.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="194" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · РЕСУРС ГОТОВ</text>
+<rect x="411.9" y="229" width="136.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="238" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 · ДОСТУП СЕРВЕРУ</text>
+<rect x="651.9" y="293" width="136.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="720" y="302" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5 · ПОДКЛЮЧИТЬ ТОМ</text>
+<rect x="632.5" y="343" width="143.1" height="12" rx="2" fill="#f5f5f5"/>
+<text x="704" y="352" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6 · ТОМ В КОНТЕЙНЕР</text>
+<rect x="40" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="24" width="160" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="32" width="26" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="60.8" y="41" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">K8S</text>
+<text x="120.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Kubernetes</text>
+<text x="120.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">заявка PVC</text>
+<rect x="280" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="280" y="24" width="160" height="64" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="288" y="32" width="26" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="300.8" y="41" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CSI</text>
+<text x="360.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Controller Plugin</text>
+<text x="360.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">CreateVolume</text>
+<rect x="520" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="520" y="24" width="160" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="528" y="32" width="26" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="540.8" y="41" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">СХД</text>
+<text x="600.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">TATLIN.AFA</text>
+<text x="600.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ресурс и маппинг</text>
+<rect x="760" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="760" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="768" y="32" width="26" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="780.8" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CSI</text>
+<text x="840.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Node Plugin</text>
+<text x="840.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">NodePublishVolume</text>
+</svg>
+<!-- /DIAGRAM:17-infrastructure-4 -->
+          </div>
+          <figcaption>Заявка PVC превращается в ресурс СХД без участия человека: Controller Plugin создаёт ресурс и открывает к нему доступ серверу, Node Plugin подключает том к контейнеру. Подписи мелким шрифтом на схеме — имена этих вызовов в спецификации CSI.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="38,22,164,368"><strong>Kubernetes.</strong> Система оркестрации, которая сама размещает контейнеры по серверам кластера и следит за их работой. Контейнеры появляются и исчезают постоянно, поэтому тома для них Kubernetes просит сам, без администратора СХД.</li>
+            <li data-box="278,22,164,368"><strong>Controller Plugin.</strong> Часть CSI-драйвера, которая может работать где угодно и управляет СХД. У TATLIN.AFA CSI-драйвер значится в списке интеграций (слайд 14) и выходит в линейке TATLIN.SATELLITES, где релизы появляются раз в 2–3 месяца.</li>
+            <li data-box="518,22,164,368"><strong>TATLIN.AFA.</strong> Получает команды не от человека в веб-интерфейсе, а от драйвера через интерфейс управления. В плане TATLIN.OS v4.1 для этого есть пункт «Новая пользовательская роль CSI/Cinder» (слайд 61).</li>
+            <li data-box="758,22,164,368"><strong>Node Plugin.</strong> Часть драйвера, которая работает на каждом сервере, где подключается том. Цель спецификации CSI — чтобы драйвер написали один раз и он работал во всех системах оркестрации с поддержкой CSI.</li>
+          </ul>
+          <ol class="diagram-steps">
+            <li data-box="124,114,232,28"><strong>Kubernetes передаёт заявку PVC драйверу.</strong> Разработчик описал PersistentVolumeClaim — заявку на том нужного размера из класса хранения, который настроил администратор и в котором указан драйвер. При динамическом выделении том создаётся автоматически в ответ на заявку.</li>
+            <li data-box="364,146,232,28;364,182,232,28"><strong>Controller Plugin создаёт ресурс.</strong> Вызов CreateVolume превращается в команду интерфейса управления TATLIN.AFA, и СХД отвечает, что ресурс готов. Готовить тома заранее администратору не нужно.</li>
+            <li data-box="364,226,232,28"><strong>Controller Plugin открывает доступ серверу.</strong> Ресурс маппится на тот сервер кластера, где будет работать контейнер. Маппинг, который без CSI администратору пришлось бы делать вручную при каждом новом контейнере, здесь создаёт программа.</li>
+            <li data-box="124,290,712,28"><strong>Kubernetes просит подключить том.</strong> Вызов NodePublishVolume идёт к Node Plugin на этом сервере, а не к Controller Plugin: подключать том может только та часть драйвера, которая работает на сервере.</li>
+            <li data-box="628,330,212,36"><strong>Node Plugin подключает том к контейнеру.</strong> База данных в контейнере получает том, который переживёт перезапуск контейнера. Ни на одном шаге цепочки человек не участвовал.</li>
+          </ol>
+        </figure>
+
+        <p>Для СХД это означает, что ресурсы и маппинги создаёт программа через интерфейс управления, а не человек в веб-интерфейсе.</p>
+        <p>У TATLIN.AFA в списке интеграций значатся «Cinder Driver, CSI драйвер» (слайд 14 презентации). Cinder — сервис блочного хранения OpenStack, открытой платформы для построения облака, который выдаёт тома виртуальным машинам, физическим серверам и контейнерам. Интеграции с Kubernetes, OpenStack и системами мониторинга и автоматизации (Grafana, Zabbix, Prometheus, Ansible) YADRO выпускает отдельной линейкой TATLIN.SATELLITES со своим релизным циклом: новые релизы выходят раз в 2–3 месяца (слайд 57). В плане выпуска TATLIN.OS v4.1 есть пункт «Новая пользовательская роль CSI/Cinder» (слайд 61).</p>
+
+        <h2>Соседи по пулу</h2>
+        <p>Когда на одной СХД работают база процессинга, тестовая среда и контейнеры, у них общие порты, ядра контроллеров и накопители, а значит, и очереди из главы 13. Если тестировщики запустят тяжёлую выгрузку на клоне, их запросы встанут в те же очереди, что и транзакции банка, и задержка базы вырастет, хотя с самой базой ничего не произошло. Такую нагрузку называют шумным соседом (noisy neighbour).</p>
+        <p><strong>QoS</strong> (Quality of Service) — способ управлять ресурсами системы через параметры, которые задаёт пользователь; так его определяет словарь SNIA. В СХД такие параметры обычно задают для отдельного тома. Документация NetApp ONTAP описывает два типичных вида: потолок (throughput ceiling) ограничивает нагрузку максимальным числом IOPS или МБ/с, чтобы она не теснила соседей, а пол (throughput floor) гарантирует критичной нагрузке минимум.</p>
+        <p>В TATLIN.AFA даташит называет функцию «Quality of Service для блочного доступа на уровне ресурсов», а слайд 39 — «QoS на уровне ресурсов (LUN)»: параметры обслуживания задаются отдельному ресурсу. Для банка это означает, что QoS настраивается на ресурсах тестовой среды отдельно от ресурса базы процессинга, и тяжёлая выгрузка на клоне получает свои рамки, а не делит очереди с базой без всяких правил.</p>
+
+        <h2>Копия на второй площадке</h2>
+        <p>Площадка (ЦОД) — отдельное здание со своим питанием и своей сетью; отказ одной не затрагивает другую. Чтобы данные пережили потерю площадки, их копия должна жить на второй. <strong>Репликация</strong> — постоянное поддержание копии данных тома, возможно, на удалённой площадке; SNIA добавляет, что её используют для восстановления после катастроф и непрерывности бизнеса. Различаются способы тем, когда хост получает подтверждение записи.</p>
+        <p>При синхронной репликации, по определению SNIA, запись должна лечь в надёжную память и на основной, и на резервной площадке, прежде чем хост получит подтверждение. Копия всегда совпадает с оригиналом, но каждая запись ждёт ответа второй площадки. Свет в оптоволокне проходит около 200 000 км/с, то есть примерно 5 мкс на километр в одну сторону; в статье IBM приведено правило: канал с задержкой «туда и обратно» 1 мс тянется примерно на 100 км. В главе 13 запись подтверждалась из кэша, не дожидаясь накопителей, а в тесте YADRO из главы 12 протоколы сравнивались при задержке записи 0,5 мс. Синхронная копия в 100 км добавила бы к каждой транзакции ещё около 1 мс только на дорогу, а банку нужна задержка меньше 1 мс.</p>
+        <p><strong>Асинхронная репликация</strong> снимает эту цену: по SNIA, запись подтверждается хосту, как только легла на основной площадке, а на резервную данные уходят позже, по мере того как позволяет сеть. Задержка базы не зависит от расстояния, но копия всегда немного отстаёт, и при аварии последние изменения теряются.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th></th><th>Синхронная репликация</th><th>Асинхронная репликация</th></tr></thead>
+            <tbody>
+              <tr><td>Когда хост получает «записано»</td><td>после записи на обеих площадках</td><td>после записи на основной площадке</td></tr>
+              <tr><td>Добавка к задержке записи</td><td>дорога туда и обратно, около 1 мс на 100 км</td><td>нет</td></tr>
+              <tr><td>Что теряется при потере площадки</td><td>ничего</td><td>изменения после последней синхронизации</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Асинхронная репликация в TATLIN.AFA</h3>
+        <p>TATLIN.AFA поддерживает асинхронную репликацию. По даташиту, в паре участвуют два массива, причём второй может быть TATLIN.AFA или TATLIN.UNIFIED Gen2. Реплицируются только блочные ресурсы, до 100 штук на систему, и связь между массивами идёт только по iSCSI. Репликация двунаправленная (даташит). Слайд 32 презентации называет сценарии: копия томов между основным и резервным ЦОД, «тёплый» удалённый резерв для критичных систем и переезд данных между площадками без долгого простоя.</p>
+        <p>Слайд 33 описывает, как устроена синхронизация. Она идёт по расписанию, которое задаётся календарём или через RPO. На удалённом массиве всегда лежит crash-консистентная копия, то есть копия, которая выглядит как состояние накопителей после внезапного отключения питания: в ней есть все записи до некоторого момента и ни одной после, а порядок записи сохранён, как в группе консистенции из главы 15. Для этого перед синхронизацией и после неё создаются снапшоты. Блоки, под которые в пуле источника ещё не выделено место, не копируются, так что тонкие тома остаются тонкими. Для каждой репликационной сессии видны время начала, скопированный объём и ожидаемое время завершения.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:17-infrastructure-2 -->
+<svg viewBox="0 0 960 452" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="17-infrastructure-2-title 17-infrastructure-2-desc" id="d-17-infrastructure-2-root">
+<title id="17-infrastructure-2-title">Асинхронная репликация между двумя площадками</title>
+<desc id="17-infrastructure-2-desc">Хост получает подтверждение записи от СХД своей площадки сразу; по расписанию СХД фиксирует состояние ресурса снапшотом, передаёт изменения по iSCSI на СХД второй площадки, и там фиксируется новая согласованная копия.</desc>
+<defs>
+      <style>
+      #d-17-infrastructure-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-17-infrastructure-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-17-infrastructure-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-17-infrastructure-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-17-infrastructure-2-17-infrastructure-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-2-17-infrastructure-2-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-2-17-infrastructure-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-17-infrastructure-2-17-infrastructure-2-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="140" y1="88" x2="140" y2="436" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="480" y1="88" x2="480" y2="436" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="820" y1="88" x2="820" y2="436" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="136" y="128" width="8" height="48" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="476" y="132" width="8" height="40" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="476" y="252" width="8" height="168" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="816" y="304" width="8" height="80" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<path d="M 144,136 H 472" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-2-17-infrastructure-2-arrow)"/>
+<path d="M 476,168 H 148" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-17-infrastructure-2-17-infrastructure-2-arrow-accent)"/>
+<path d="M 484,260 H 520 Q 528,260 528,268 V 276 Q 528,284 520,284 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-2-17-infrastructure-2-arrow)"/>
+<path d="M 484,312 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-2-17-infrastructure-2-arrow)"/>
+<path d="M 816,340 H 780 Q 772,340 772,348 V 356 Q 772,364 780,364 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-17-infrastructure-2-17-infrastructure-2-arrow)"/>
+<path d="M 816,404 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-17-infrastructure-2-17-infrastructure-2-arrow)"/>
+<rect x="269.5" y="117" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="310" y="126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · ЗАПИСЬ</text>
+<rect x="235.0" y="149" width="150.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="310" y="158" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · «ЗАПИСАНО» СРАЗУ</text>
+<rect x="235.0" y="191" width="150.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="310" y="200" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em" font-style="italic">ШАГИ 1–2 ПОВТОРЯЮТСЯ</text>
+<line x1="24" y1="224" x2="936" y2="224" stroke="#2d3142" stroke-opacity="0.15" stroke-width="0.8"/>
+<rect x="20" y="229" width="180" height="12" rx="2" fill="#f5f5f5"/>
+<text x="24" y="238" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ПО РАСПИСАНИЮ · RPO 15 МИН</text>
+<rect x="540.0" y="267" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="584" y="276" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · СНАПШОТ</text>
+<rect x="571.5" y="293" width="156.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="650" y="302" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 · ИЗМЕНЕНИЯ · iSCSI</text>
+<rect x="619.4" y="347" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="684" y="356" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5 · СНАПШОТ КОПИИ</text>
+<rect x="609.5" y="385" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="650" y="394" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6 · ГОТОВО</text>
+<rect x="60" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="60" y="24" width="160" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="68" y="32" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="83.4" y="41" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ХОСТ</text>
+<text x="140.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сервер БД</text>
+<text x="140.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01</text>
+<rect x="400" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="400" y="24" width="160" height="64" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="408" y="32" width="62" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="439.0" y="41" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПЛОЩАДКА 1</text>
+<text x="480.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">СХД площадки 1</text>
+<text x="480.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">TATLIN.AFA · источник</text>
+<rect x="740" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="740" y="24" width="160" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="748" y="32" width="62" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="779.0" y="41" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПЛОЩАДКА 2</text>
+<text x="820.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">СХД площадки 2</text>
+<text x="820.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">TATLIN · приёмник</text>
+</svg>
+<!-- /DIAGRAM:17-infrastructure-2 -->
+          </div>
+          <figcaption>Асинхронная репликация на снапшотах в общем виде: хост получает «записано» от своей СХД сразу, а по расписанию изменения уходят на вторую площадку между двумя снапшотами.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="58,22,164,416"><strong>Сервер БД.</strong> Сервер базы процессинга на основной площадке. Подтверждение записи он получает от своей СХД, поэтому задержка транзакций не зависит от расстояния до резервной площадки.</li>
+            <li data-box="398,22,164,416"><strong>СХД площадки 1.</strong> Источник пары. Реплицировать можно только блочные ресурсы, до 100 на систему; у банка это ресурс базы. Репликация двунаправленная, и при развороте роли источника и приёмника меняются.</li>
+            <li data-box="738,22,164,416"><strong>СХД площадки 2.</strong> Приёмник — TATLIN.AFA или TATLIN.UNIFIED Gen2 на резервной площадке. На нём всегда лежит crash-консистентная копия: все записи до некоторого момента и ни одной после, с сохранённым порядком.</li>
+            <li data-box="18,220,186,26"><strong>Расписание.</strong> Синхронизация идёт по расписанию, которое задаётся календарём или через RPO. TATLIN.AFA позволяет задать RPO от 5 минут до 2 часов, банк выбрал 15 минут.</li>
+          </ul>
+          <ol class="diagram-steps">
+            <li data-box="144,114,332,28;144,146,332,28"><strong>Хост пишет и сразу получает «записано».</strong> При асинхронной репликации запись подтверждается, как только легла на основной площадке, и транзакция не ждёт второй площадки. Синхронная копия в 100 км добавила бы к каждой записи около 1 мс. Между синхронизациями этот обмен повторяется, и копия на площадке 2 отстаёт.</li>
+            <li data-box="482,254,150,36"><strong>Источник делает снапшот.</strong> Перед синхронизацией создаётся снапшот, который замораживает согласованное состояние тома. Его можно спокойно передавать, пока хост продолжает писать.</li>
+            <li data-box="484,290,332,28"><strong>Изменения уходят по iSCSI.</strong> Связь между массивами идёт только по iSCSI, у банка — через Ethernet 25 Гбит/с. Блоки, под которые в пуле источника ещё не выделено место, не копируются, так что тонкие тома остаются тонкими. Для сессии видны время начала, скопированный объём и ожидаемое время завершения.</li>
+            <li data-box="616,334,204,36"><strong>Приёмник фиксирует копию снапшотом.</strong> После синхронизации снапшот создаётся и на приёмнике, и новая crash-консистентная копия становится целой. До конца передачи приёмник хранит предыдущую целую копию.</li>
+            <li data-box="484,382,332,28"><strong>Приёмник сообщает «готово».</strong> Сессия закончена: на площадке 2 лежит копия на момент снапшота. Возраст этой копии к следующей синхронизации и ограничивает RPO: при 15 минутах под риском не больше примерно 15 минут транзакций.</li>
+          </ol>
+        </figure>
+
+        <p>Общая схема та же, что у других производителей. NetApp описывает свою SnapMirror так: сначала делается снапшот исходного тома и передаётся целиком, затем передаются только новые снапшоты, а обновления идут асинхронно по расписанию. Снапшот на источнике замораживает согласованное состояние, которое можно спокойно передавать, пока хост продолжает писать, а приёмник до конца передачи хранит предыдущую целую копию.</p>
+        <p>По слайду 33, в TATLIN «поддерживается плановый и внеплановый разворот на уровне пар». В общем случае разворот означает смену ролей в паре: приёмник становится источником, и серверы второй площадки начинают работать с его копией. Плановый разворот делают, пока обе площадки исправны, например для учений, переезда или работ на основной площадке; внеплановый — после аварии, когда источник недоступен. Разворот не похож на failover из главы 10: тот за секунды переключает контроллеры внутри одной коробки, а разворот переносит работу на другую СХД в другом здании вместе с серверами, которые к ней подключены.</p>
+        <p>Даташит TATLIN.AFA v3.8 описывает только асинхронную репликацию.</p>
+
+        <h2>Сколько данных потерять и сколько ждать</h2>
+        <p>Перед тем как настраивать репликацию, бизнес отвечает на два вопроса: сколько данных можно потерять и как долго можно не работать. <strong>RPO</strong> (Recovery Point Objective) отвечает на первый: в словаре SNIA это максимально допустимый период перед аварией, изменения за который могут быть потеряны при восстановлении. RPO, равный нулю, означает требование «без потери данных». <strong>RTO</strong> (Recovery Time Objective) отвечает на второй: максимально допустимое время, за которое приложения и их данные возвращаются из простоя в рабочее состояние.</p>
+        <p>Для банка RPO 15 минут означает, что при потере основной площадки на резервной окажется копия не старше примерно 15 минут, и транзакции за этот промежуток придётся восстанавливать другими средствами или признать потерянными. TATLIN.AFA позволяет задать RPO от 5 минут до 2 часов, так что 15 минут попадают в диапазон. Требование «ни одной потерянной транзакции» асинхронная репликация не закрывает в принципе: для него нужен RPO, равный нулю, то есть синхронная схема.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:17-infrastructure-3 -->
+<svg viewBox="0 0 960 288" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="17-infrastructure-3-title 17-infrastructure-3-desc" id="d-17-infrastructure-3-root">
+<title id="17-infrastructure-3-title">RPO и RTO на оси времени</title>
+<desc id="17-infrastructure-3-desc">Последняя синхронизация прошла в 12:00, авария на площадке 1 случилась в 12:14: изменения за 14 минут потеряны, и это не больше RPO в 15 минут; сервис вернулся на площадке 2 в 12:44, простой в 30 минут — это величина, которую ограничивает RTO.</desc>
+<defs>
+      <style>
+      #d-17-infrastructure-3-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-17-infrastructure-3-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-17-infrastructure-3-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-17-infrastructure-3-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-17-infrastructure-3-17-infrastructure-3-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-3-17-infrastructure-3-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-17-infrastructure-3-17-infrastructure-3-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-17-infrastructure-3-17-infrastructure-3-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="64" y1="172" x2="896" y2="172" stroke="#2d3142" stroke-width="1"/>
+<line x1="80" y1="167" x2="80" y2="177" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="160" y1="169" x2="160" y2="175" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="240" y1="167" x2="240" y2="177" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="320" y1="169" x2="320" y2="175" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="400" y1="167" x2="400" y2="177" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="480" y1="169" x2="480" y2="175" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="560" y1="167" x2="560" y2="177" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="640" y1="169" x2="640" y2="175" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="720" y1="167" x2="720" y2="177" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="800" y1="169" x2="800" y2="175" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="880" y1="167" x2="880" y2="177" stroke="#4f5d75" stroke-width="0.8"/>
+<line x1="80" y1="172" x2="80" y2="180" stroke="#2d3142" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="304" y1="80" x2="304" y2="172" stroke="#2d3142" stroke-opacity="0.25" stroke-width="1"/>
+<line x1="784" y1="80" x2="784" y2="172" stroke="#2d3142" stroke-opacity="0.25" stroke-width="1"/>
+<path d="M 80,134 V 128 H 304 V 134" fill="none" stroke="#eb6c36" stroke-width="1"/>
+<path d="M 304,218 V 224 H 784 V 218" fill="none" stroke="#4f5d75" stroke-width="1"/>
+
+<rect x="92.8" y="109" width="198.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="192.0" y="118" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПОТЕРЯ: 14 МИН ≤ RPO 15 МИН</text>
+<rect x="434.5" y="235" width="219.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="544.0" y="244" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПРОСТОЙ: 30 МИН ≤ RTO (ПРИМЕР)</text>
+<text x="80" y="194" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:00</text>
+<text x="240" y="194" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:10</text>
+<text x="400" y="194" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:20</text>
+<text x="560" y="194" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:30</text>
+<text x="720" y="194" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:40</text>
+<text x="880" y="194" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:50</text>
+<text x="72" y="232" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="start">Последняя синхронизация</text>
+<text x="72" y="248" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="start">12:00 · копия на площадке 2</text>
+<circle cx="80" cy="172" r="4" fill="#2d3142"/>
+<text x="304" y="52" fill="#eb6c36" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Авария на площадке 1</text>
+<text x="304" y="68" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:14 · площадка недоступна</text>
+<circle cx="304" cy="172" r="6" fill="#eb6c36"/>
+<text x="784" y="52" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сервис на площадке 2</text>
+<text x="784" y="68" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">12:44 · после разворота</text>
+<circle cx="784" cy="172" r="4" fill="#2d3142"/>
+</svg>
+<!-- /DIAGRAM:17-infrastructure-3 -->
+          </div>
+          <figcaption>RPO отсчитывается назад от аварии и ограничивает потерю данных, RTO — вперёд и ограничивает простой; RTO 30 минут взят для примера.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="66,162,180,92"><strong>Последняя синхронизация, 12:00.</strong> Момент, на который на площадке 2 лежит crash-консистентная копия. Всё, что база записала после него, есть только на площадке 1.</li>
+            <li data-box="224,38,160,38"><strong>Авария, 12:14.</strong> Площадка 1 недоступна целиком: пожар, затопление или отключение дата-центра. От этой точки RPO отсчитывается назад, а RTO — вперёд.</li>
+            <li data-box="704,38,160,38"><strong>Сервис на площадке 2, 12:44.</strong> Внеплановый разворот: приёмник стал источником, и серверы второй площадки работают с его копией. В отличие от failover из главы 10, работа переехала на другую СХД в другом здании.</li>
+            <li data-box="78,106,228,30"><strong>Потеря данных.</strong> 14 минут транзакций между синхронизацией и аварией укладываются в RPO 15 минут. Транзакции за этот промежуток придётся восстанавливать другими средствами или признать потерянными.</li>
+            <li data-box="302,214,484,36"><strong>Простой.</strong> Складывается из решения о развороте, самого разворота, подключения серверов второй площадки к копии и запуска базы, которая проверит свои журналы. Поэтому RTO задают и проверяют учениями всей цепочки, а не по характеристикам массива.</li>
+          </ul>
+        </figure>
+
+        <p>RTO складывается не только из работы СХД. После аварии нужно принять решение о развороте, выполнить его, подключить к копии серверы второй площадки и запустить базу, которая проверит свои журналы, как после отключения питания. Поэтому RTO задают и проверяют учениями всей цепочки, а не по характеристикам массива.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Читать «RPO 15 минут» как «сервис вернётся через 15 минут». RPO говорит о данных и отсчитывается назад от момента аварии, RTO — о простое и отсчитывается вперёд. Система может потерять всего 5 минут данных и при этом простоять час, пока серверы второй площадки не будут готовы.</p>
+        </div>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Репликация копирует и ошибки. Если на основной площадке случайно удалили таблицу, после ближайшей синхронизации её не будет и на резервной. Поэтому снапшоты из главы 15 и репликация не заменяют друг друга: снапшоты защищают от логических ошибок, репликация — от потери площадки.</p>
+        </div>
+
+        <h2>Окружение и DR в карточке инсталляции</h2>
+        <p>Карточка банка в последний раз менялась в <a href="16-failures-recovery.html">главе 16</a>, где появились регламенты на случай отказов внутри коробки. Теперь в ней появились строки о тестовой среде и о защите от потери площадки (DR, disaster recovery — восстановление после катастрофы).</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Тестовая среда</td><td>VMware vSphere; клон ресурса базы, обновляемый через Refresh из свежего снапшота; хост-группа тестовых серверов ESXi; iSCSI по Ethernet 25 Гбит/с; QoS на ресурсы тестовой среды</td><td>Тесты идут на свежей копии без копирования 20 ТБ; нагрузка тестов обслуживается по своим правилам QoS, отдельно от базы процессинга</td></tr>
+              <tr><td>Репликация</td><td>Асинхронная, ресурс базы на вторую СХД TATLIN на резервной площадке, связь по iSCSI через Ethernet 25 Гбит/с</td><td>Данные переживают потерю основной площадки; задержка транзакций не зависит от расстояния до резервной площадки</td></tr>
+              <tr><td>RPO</td><td>15 мин (допустимо 5 мин – 2 ч)</td><td>При потере площадки под риском не больше примерно 15 минут транзакций</td></tr>
+              <tr><td>RTO</td><td>По регламенту банка; в карточке — 30 мин как пример</td><td>Столько допустимо ждать, пока база заработает на второй площадке; проверяется учениями всей цепочки</td></tr>
+              <tr><td>Разворот</td><td>Плановый — для учений и работ; внеплановый — при потере площадки 1</td><td>Работа переносится на вторую площадку; время простоя проверяется учениями</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>СХД в инфраструктуре обслуживает не один сервер, а многих потребителей. Гипервизор делит физический сервер на виртуальные машины и хранит их диски как файлы в датасторе; датастор VMFS — кластерная файловая система на одном ресурсе, который через хост-группу видят все серверы кластера. Kubernetes не ждёт администратора: CSI-драйвер по заявке приложения сам создаёт ресурс на СХД и подключает его к нужному серверу. Чтобы соседи по пулу не мешали друг другу, в TATLIN.AFA есть QoS на уровне отдельного ресурса.</p>
+        <p>Защиту от потери площадки даёт репликация. Синхронная ничего не теряет, но добавляет к каждой записи дорогу до второй площадки и обратно, около 1 мс на 100 км. Асинхронная не влияет на задержку, но копия отстаёт на величину, которую ограничивает RPO. В TATLIN.AFA она работает между двумя массивами по iSCSI, держит на приёмнике crash-консистентную копию и позволяет развернуть пару в обе стороны. RPO и RTO — требования бизнеса к потере данных и к простою, и банк с RPO 15 минут теперь знает, что именно он рискует потерять и за что отвечает регламент разворота.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Карточка инсталляции почти заполнена: в ней есть железо, протоколы, путь записи, защита, пул, регламенты отказов и резервная площадка. Но каждая строка появлялась в своей главе, и ни разу не прослежено, как они работают вместе на одной транзакции. Последняя глава собирает их в один путь записи и проверяет, что каждая строка даташита теперь читается.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 2 (поддерживаемые платформы виртуализации), с. 3–4 (возможности асинхронной репликации: массивы, модели, тип ресурсов, iSCSI, двунаправленность, 100 ресурсов, RPO 5 мин – 2 ч), с. 4 (QoS на уровне ресурсов).</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 14 (Cinder Driver, CSI драйвер), слайды 32–33 (сценарии и возможности асинхронной репликации, разворот), слайд 39 (QoS на уровне LUN), слайд 46 (измерения при задержке 0,5 мс), слайд 48 (профиль «виртуализация»), слайд 57 (TATLIN.SATELLITES), слайд 61 (роль CSI/Cinder).</li>
+          <li><a href="https://web.archive.org/web/20260910111054/https://www.snia.org/sites/default/files/dictionary/SNIADictionary.pdf">SNIA Dictionary</a> (версия от 28.04.2026) — virtualization, data replication, synchronous replication, asynchronous replication, Recovery Point Objective, Recovery Time Objective, Quality of Service.</li>
+          <li><a href="https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-storage/working-with-datastores-in-vsphere-storage-environment/vsphere-vmfs-datastore-concepts-and-operations.html">vSphere 8.0 Storage: VMFS Datastore Concepts and Operations</a> — что такое датастор, VMFS как кластерная файловая система, блокировки, один датастор на LUN, ВМ как набор файлов.</li>
+          <li><a href="https://linux-kvm.org/page/Main_Page">KVM</a> — определение KVM и что получает каждая виртуальная машина.</li>
+          <li><a href="https://www.ovirt.org/">oVirt</a> — платформа управления виртуализацией на гипервизоре KVM; <a href="https://habr.com/ru/articles/835666">«Из первых уст: что нового в релизе zVirt 4.2?»</a> (блог «Инфосистемы Джет» на Хабре) — zVirt опирается на oVirt.</li>
+          <li><a href="https://kubernetes.io/docs/concepts/storage/volumes/#csi">Kubernetes: Volumes, раздел csi</a> — определение CSI; <a href="https://kubernetes.io/docs/concepts/storage/dynamic-provisioning/">Dynamic Volume Provisioning</a> — заявки PersistentVolumeClaim и классы хранения.</li>
+          <li><a href="https://github.com/container-storage-interface/spec/blob/master/spec.md">Спецификация CSI</a> — цели стандарта, Controller Plugin и Node Plugin, вызовы CreateVolume, ControllerPublishVolume, NodePublishVolume.</li>
+          <li><a href="https://docs.openstack.org/cinder/latest/">OpenStack Cinder</a> — что такое сервис блочного хранения OpenStack.</li>
+          <li><a href="https://docs.netapp.com/us-en/ontap/performance-admin/guarantee-throughput-qos-task.html">NetApp ONTAP: Guarantee throughput with QoS</a> — потолок и пол производительности для нагрузки.</li>
+          <li><a href="https://docs.netapp.com/us-en/ontap/concepts/snapmirror-disaster-recovery-data-transfer-concept.html">NetApp ONTAP: SnapMirror disaster recovery and data transfer</a> — пример асинхронной репликации на снапшотах.</li>
+          <li><a href="https://techdocs.broadcom.com/us/en/vmware-cis/vsphere/vsphere/8-0/vsphere-storage/raw-device-mapping-in-vsphere.html">vSphere 8.0 Storage: Raw Device Mapping</a> — как ВМ получает прямой доступ к LUN без датастора.</li>
+          <li><a href="https://community.ibm.com/community/user/storage/blogs/archive-user/2020/07/06/you-cannot-change-the-speed-of-light-and-flash-storage-may-notice-it">IBM Community: You cannot change the speed of light and flash storage may notice it</a> — задержка в оптоволокне на километр и правило «1 мс ≈ 100 км» для синхронной репликации.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

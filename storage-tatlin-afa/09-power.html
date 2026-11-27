@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 9. Питание и защита от его потери — Как устроена СХД</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="09-power">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 9 · ~15 мин</p>
+          <h1>Питание и защита от его потери</h1>
+          <p class="meta">Предыдущая: <a href="08-drives.html">глава 8</a> · Следующая: <a href="10-dual-controllers.html">глава 10</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, зачем в шасси два блока питания, и проверить по даташиту, что каждый из них в одиночку тянет всю систему;</li>
+              <li>расшифровать на созвоне слова «CRPS», «N+1», «1+1» и «CRU»;</li>
+              <li>пересчитать КПД 94 % в ватты, которые уходят в тепло;</li>
+              <li>объяснить, почему кэш-память без батарей теряет данные при отключении питания и почему у TATLIN.AFA отказ одной батареи не замедляет систему.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>На экскурсии по шасси в главе 2 у TATLIN.AFA обнаружились два блока питания по 3200 Вт и два батарейных модуля. Тогда хватило того, что они есть и где стоят; почему их по два и откуда взялись именно такие цифры, объясняет требование банка. Банк требует доступности 99,999 %, то есть около пяти минут простоя в год, а электричество в стойке пропадает по самым обыденным причинам: блок питания выходит из строя, кто-то задевает кабель, на одной из линий срабатывает автомат.</p>
+        <p>Отказ питания для СХД опасен вдвойне. Если система просто останавливается, страдает доступность. Хуже другое: часть данных, которые сервер считает уже записанными, в этот момент лежит в кэш-памяти, а она без электричества ничего не хранит. Отсюда две задачи: сделать так, чтобы питание не пропадало, и защитить данные в кэше, если оно всё же пропало.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Блок питания получает ток из электросети стойки и питает все компоненты шасси, а батарейный модуль, по формулировке YADRO, защищает данные в памяти контроллеров от потери электропитания (<a href="02-afa-tour.html">глава 2</a>). Кэш-память СХД — часть оперативной памяти контроллера, где лежат принятые от хоста данные: хост получает ответ, как только запись попала в кэш, а на накопители она уходит позже (<a href="04-memory-cache.html">глава 4</a>). Горячая замена — замена компонента без выключения системы (<a href="08-drives.html">глава 8</a>).</p>
+        </div>
+
+        <h2>Что делает блок питания</h2>
+        <h3>От розетки до платы</h3>
+        <p>В стойке электричество раздаёт PDU (power distribution unit) — длинная колодка с розетками, закреплённая вдоль стойки, в которую включены все устройства. Из розетки идёт переменный ток (AC) напряжением около 230 В, а процессорам, памяти и накопителям нужен постоянный ток (DC) низкого напряжения. Блок питания и есть такой преобразователь: на входе он берёт переменный ток из PDU, на выходе отдаёт постоянный ток платам шасси. По этикетке серверного блока питания это хорошо видно: на входе указано «100–240 V~», на выходе — «+12 V, 45,8 A», и произведение 12 В × 45,8 А как раз даёт его 550 Вт.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/c/c3/Dell_Server_PSU.png/1280px-Dell_Server_PSU.png" alt="Вытянутый металлический серверный блок питания Dell сверху: этикетка с полями INPUT 100-240V и OUTPUT +12V, значок 80 PLUS Platinum, надпись 550W, на одном конце позолоченный краевой разъём, на другом ручка и оранжевая защёлка" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: на этикетке вход INPUT 100–240 V~ (переменный ток из розетки) и выход OUTPUT +12 V (постоянный ток для плат), рядом значок 80 PLUS Platinum. Сверху виден краевой разъём, которым блок вставляется в систему, внизу ручка и оранжевая защёлка для горячей замены. Это блок собственного формата Dell, а не того стандартного формата, что стоит в TATLIN.AFA: он показан как пример устройства серверного блока питания.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Dell_Server_PSU.png">Wikimedia Commons</a>, автор Padgriffin, CC BY 4.0</span></figcaption>
+        </figure>
+
+        <h3>КПД и тепло</h3>
+        <p>Преобразование не бесплатно. <strong>КПД блока питания</strong> — отношение мощности, которую блок отдаёт на выходе, к мощности, которую он забирает из сети, в процентах; потерянная разница выделяется теплом (<a href="https://www.belfuse.com/resource-library/tech-paper/80-plus-why-you-need-titanium-power-supplies-in-your-data-center">Bel Fuse, 80 PLUS</a>). Пусть шасси потребляет 1000 Вт постоянного тока. При КПД 94 % блок питания возьмёт из сети 1000 ÷ 0,94 ≈ 1064 Вт, и около 64 Вт останутся внутри него теплом. Это тепло нужно отвести: поэтому у каждого блока свой вентилятор, а дата-центр платит и за электричество, и за охлаждение.</p>
+        <p>КПД серверных блоков питания сертифицирует программа 80 PLUS. КПД зависит от нагрузки, поэтому уровни 80 PLUS задают порог в нескольких точках. Для блоков с резервированием на 230 В уровень Platinum требует 94 % при половинной нагрузке, а Titanium — 96 % (<a href="https://www.belfuse.com/resource-library/tech-paper/80-plus-why-you-need-titanium-power-supplies-in-your-data-center">Bel Fuse, таблица 1</a>). Презентация TATLIN.AFA указывает для блоков питания шасси «энергоэффективность 94%» (слайд 19).</p>
+
+        <h2>CRPS — стандартный блок питания</h2>
+        <p>Блоки питания TATLIN.AFA в презентации названы <strong>CRPS</strong> (Common Redundant Power Supply) — это стандартный формат съёмного серверного блока питания с резервированием, у которого заданы размеры, разъём и поведение (слайд 19). Начинался он как спецификация Intel, а сейчас его развивает Open Compute Project в спецификации M-CRPS, входящей в семейство DC-MHS. Сама M-CRPS говорит, что взяла за отправную точку «Intel Legacy CRPS» и задумана как общий стандарт, на который могут опираться и заказчики, и поставщики (<a href="https://www.opencompute.org/projects/server/mhs/dc-mhs-specs-and-designs/">M-CRPS 1.06</a>, раздел «Scope» и введение).</p>
+        <p>Что фиксирует стандарт, видно по его разделам. Корпус бывает трёх стандартных размеров. Внутри стоит свой вентилятор, кабель питания включается прямо в торец блока, а к системе блок подключается краевым разъёмом, который вставляется в ответное гнездо шасси. Горячая замена обязательна: при установке и извлечении блока напряжения на выходе должны оставаться в допустимых пределах. Блоки, работающие вместе, делят нагрузку между собой, и отказ одного не должен влиять на остальные. КПД проверяется по методике 80 PLUS (<a href="https://www.opencompute.org/projects/server/mhs/dc-mhs-specs-and-designs/">M-CRPS 1.06</a>). Для СХД это означает, что блок питания — типовая сменная деталь с известными размерами и поведением, а не уникальная часть конкретного шасси.</p>
+
+        <figure class="photo">
+          <img src="images/afa-rear-redundancy.jpg" alt="Тыльная сторона TATLIN.AFA прямо: слева два блока питания друг над другом, у каждого вентилятор, разъём для кабеля, зелёный индикатор и оранжевая ручка; справа два контроллера" loading="lazy">
+          <figcaption>На что смотреть: два блока питания CRPS в левой части тыльной стороны. У каждого свой разъём для кабеля питания, то есть каждый подключается к сети отдельным кабелем, и своя ручка для извлечения.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 20</span></figcaption>
+        </figure>
+
+        <p>Кабели питания в стойке включаются стандартными разъёмами по стандарту IEC 60320; два самых частых в серверной — на фото ниже.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/2e/IEC_60320_C13_connector.jpg/1280px-IEC_60320_C13_connector.jpg" alt="Чёрный разъём C13 на конце кабеля питания: узкое гнездо с тремя вертикальными прорезями, средняя (земля) поднята выше двух крайних" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: C13 — разъём на конце кабеля, который вставляется в устройство. Узкое гнездо, три прорези стоят вертикально, средняя (земля) выше двух крайних. Ответная вилка на корпусе устройства называется C14. Пара C13/C14 рассчитана на ток до 10 А (<a href="https://en.wikipedia.org/wiki/IEC_60320">IEC 60320</a>).
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:IEC_60320_C13_connector.jpg">Wikimedia Commons</a>, автор Christiankral, CC BY 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/7/72/IEC_60320_C19_Plug.jpg/1280px-IEC_60320_C19_Plug.jpg" alt="Чёрный разъём C19 на конце кабеля питания: широкое прямоугольное гнездо с тремя горизонтальными прорезями, одна сверху и две снизу" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: C19 — тоже разъём на кабеле, но крупнее: гнездо почти квадратное, а три прорези лежат горизонтально, одна сверху и две снизу. Пара C19/C20 рассчитана на ток до 16 А; такие кабели типичны для мощных серверов, источников бесперебойного питания (ИБП) и PDU в дата-центре (<a href="https://en.wikipedia.org/wiki/IEC_60320">IEC 60320</a>).
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:IEC_60320_C19_Plug.jpg">Wikimedia Commons</a>, автор Sibaz, CC BY 3.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/0/0b/IEC_60320_C20_Skt.jpg/1280px-IEC_60320_C20_Skt.jpg" alt="Вилка C20 на корпусе устройства крупным планом: прямоугольное углубление с тремя плоскими горизонтальными штырями, над ним надпись INPUT 230V 50/60Hz 15A MAX" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: C20 — ответная вилка на корпусе устройства, куда вставляется C19: в прямоугольном углублении три плоских штыря, лежащих горизонтально. Номер вилки на устройстве всегда на единицу больше номера разъёма на кабеле: C13 → C14, C19 → C20. На фото — вход ИБП; какой разъём у блоков питания TATLIN.AFA, в материалах YADRO не указано.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:IEC_60320_C20_Skt.jpg">Wikimedia Commons</a>, автор Sibaz, CC BY 3.0</span></figcaption>
+          </figure>
+        </div>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Для блоков по стандарту M-CRPS обязательна защёлка, которая не даёт вставить или вынуть блок, пока в него включён кабель питания. Горячая замена такого блока поэтому идёт в два шага: сначала отключают кабель от неисправного блока, потом вынимают сам блок. Работающее шасси при этом питается от второго блока.</p>
+        </div>
+
+        <h2>Резервирование N+1</h2>
+        <h3>Один блок работает, второй страхует</h3>
+        <p>Два блока питания ставят не ради удвоенной мощности. <strong>Резервирование N+1</strong> — схема, в которой N — минимальное число модулей, нужное системе для работы, а ещё один модуль добавлен сверху, чтобы при отказе любого из N система продолжала работать как прежде (<a href="https://www.astrodynetdi.com/blog/n-1-redundancy-explained">Astrodyne TDI, N+1 Redundancy Explained</a>). Если системе нужно восемь модулей, при N+1 их ставят девять. Запись 1+1 — частный случай для N = 1: системе достаточно одного блока, второй стоит на случай его отказа. Стандарт M-CRPS прямо перечисляет конфигурации 1+1, 2+1, 3+1 и 2+2.</p>
+        <p>Схема работает, только если каждый блок способен в одиночку нести всю нагрузку. Даташит TATLIN.AFA это позволяет проверить: блоки питания 2 × 3200 Вт с резервированием 1+1, энергопотребление шасси до 3050 Вт. Один блок на 3200 Вт покрывает максимальное потребление с запасом в 150 Вт. Если бы блок был слабее потребления, при отказе соседа системе пришлось бы ограничивать собственную мощность: так, например, серверы Lenovo в режиме без резервирования снижают производительность при отказе одного из блоков (<a href="https://pubs.lenovo.com/xcc/nn1ik_c_powerredundancy">Lenovo XClarity Controller, Power redundancy</a>).</p>
+
+        <h3>Две линии питания</h3>
+        <p>Второй блок питания бесполезен, если оба кабеля включены в одну и ту же колодку: отключится она — погаснут оба. Поэтому в дата-центрах в стойку заводят две независимые линии питания, обычно их называют A и B, и у каждой своя PDU. IBM в руководстве к своей СХД так и пишет: чтобы защититься от сбоя питания, два кабеля подключают к разным цепям, а после работ проверяют, что они включены как минимум в две разные PDU (<a href="https://public.dhe.ibm.com/storage/EOS/flash_storwize/version86x/hardware_pdf/9k/fs9500_pdfguide.pdf">IBM FlashSystem 9500 Hardware Guide</a>).</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/f/fa/Schleifenbauer_PDU_Power_Distribution_Unit_in_operation.jpg" alt="Открытая стойка сзади: вдоль левой стороны синяя колодка PDU с синими кабелями, вдоль правой — красная PDU с красными кабелями, между ними ряд серверов" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: вдоль стойки идут две PDU, синяя и красная, — по одной на каждую из линий питания A и B. Каждый сервер получает один синий и один красный кабель, то есть два его блока питания включены в разные линии.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Schleifenbauer_PDU_Power_Distribution_Unit_in_operation.jpg">Wikimedia Commons</a>, автор Schleifenbauer, CC BY-SA 4.0</span></figcaption>
+        </figure>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:09-power-1 -->
+<svg viewBox="0 0 960 404" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="09-power-1-title 09-power-1-desc" id="d-09-power-1-root">
+<title id="09-power-1-title">Путь питания в шасси TATLIN.AFA</title>
+<desc id="09-power-1-desc">Две линии питания стойки через PDU A и PDU B питают два блока питания CRPS, каждый из которых способен один нести всё шасси; два батарейных модуля поддерживают кэш-память обоих контроллеров, и каждый способен сделать это в одиночку.</desc>
+<defs>
+      <style>
+      #d-09-power-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-09-power-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-09-power-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-09-power-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-09-power-1-09-power-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="32" width="192" height="360" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="36" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="62.0" y="45" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">СТОЙКА</text>
+<rect x="240" y="32" width="696" height="360" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="252" y="36" width="112" height="12" rx="2" fill="#f5f5f5"/>
+<text x="308.0" y="45" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ШАССИ TATLIN.AFA</text>
+<path d="M 200,108 H 260" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 200,340 H 260" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 412,108 H 504 Q 512,108 512,116 V 184" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 412,340 H 504 Q 512,340 512,332 V 264" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 592,212 H 600 Q 608,212 608,204 V 116 Q 608,108 616,108 H 640" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 592,236 H 600 Q 608,236 608,244 V 332 Q 608,340 616,340 H 640" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 692,188 V 148" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 692,260 V 300" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 812,188 V 148" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<path d="M 812,260 V 300" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-09-power-1-09-power-1-arrow)"/>
+<rect x="218.0" y="87" width="24" height="12" rx="2" fill="#f5f5f5"/>
+<text x="230" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">AC</text>
+<rect x="218.0" y="319" width="24" height="12" rx="2" fill="#f5f5f5"/>
+<text x="230" y="328" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">AC</text>
+<rect x="446.0" y="87" width="24" height="12" rx="2" fill="#f5f5f5"/>
+<text x="458" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DC</text>
+<rect x="446.0" y="319" width="24" height="12" rx="2" fill="#f5f5f5"/>
+<text x="458" y="328" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DC</text>
+<rect x="48" y="72" width="152" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="72" width="152" height="72" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="56" y="80" width="30" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="71.0" y="89" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PDU</text>
+<text x="124.0" y="116.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PDU A</text>
+<text x="124.0" y="131.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">линия питания A</text>
+<rect x="48" y="304" width="152" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="304" width="152" height="72" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="56" y="312" width="30" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="71.0" y="321" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PDU</text>
+<text x="124.0" y="348.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PDU B</text>
+<text x="124.0" y="363.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">линия питания B</text>
+<rect x="264" y="72" width="148" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="264" y="72" width="148" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="272" y="80" width="30" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="287.0" y="89" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PSU</text>
+<text x="338.0" y="116.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок питания 1</text>
+<text x="338.0" y="131.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">CRPS · 3200 Вт</text>
+<rect x="264" y="304" width="148" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="264" y="304" width="148" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="272" y="312" width="30" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="287.0" y="321" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PSU</text>
+<text x="338.0" y="348.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок питания 2</text>
+<text x="338.0" y="363.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">CRPS · 3200 Вт</text>
+<rect x="432" y="188" width="160" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="432" y="188" width="160" height="72" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="440" y="196" width="24" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="452.0" y="205" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DC</text>
+<text x="512.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Питание шасси</text>
+<text x="512.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">до 3050 Вт</text>
+<rect x="644" y="72" width="216" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="644" y="72" width="216" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="652" y="80" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="670.0" y="89" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="752.0" y="116.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Верхний контроллер</text>
+<text x="752.0" y="131.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш DDR5</text>
+<rect x="644" y="304" width="216" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="644" y="304" width="216" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="652" y="312" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="670.0" y="321" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="752.0" y="348.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Нижний контроллер</text>
+<text x="752.0" y="363.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш DDR5</text>
+<rect x="644" y="188" width="96" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="644" y="188" width="96" height="72" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="652" y="196" width="30" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="667.0" y="205" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">BAT</text>
+<text x="692.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Батарея 1</text>
+<text x="692.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">весь кэш</text>
+<rect x="764" y="188" width="96" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="764" y="188" width="96" height="72" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="772" y="196" width="30" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="787.0" y="205" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">BAT</text>
+<text x="812.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Батарея 2</text>
+<text x="812.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">весь кэш</text>
+</svg>
+<!-- /DIAGRAM:09-power-1 -->
+          </div>
+          <figcaption>Путь питания в шасси: две линии стойки через PDU A и PDU B питают два блока CRPS, каждый из которых один покрывает до 3050 Вт; две батареи поддерживают кэш обоих контроллеров, и каждой хватает в одиночку.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="240,32,696,360"><strong>Шасси TATLIN.AFA.</strong> Всё, что внутри, задублировано по схеме 1+1: два блока питания и две батареи. Одного модуля из пары достаточно, второй страхует на случай отказа или обслуживания.</li>
+            <li data-box="46,70,156,76"><strong>PDU A.</strong> Колодка с розетками вдоль стойки, от которой идёт переменный ток около 230 В. Своя у каждой из двух независимых линий питания: если оба кабеля включены в одну колодку, её отключение погасит оба блока.</li>
+            <li data-box="46,302,156,76"><strong>PDU B.</strong> Колодка второй, независимой линии. Если пропала линия A, шасси питается от блока, подключённого сюда, и сервер банка ничего не замечает.</li>
+            <li data-box="200,84,60,32"><strong>Кабель линии A.</strong> Переменный ток из PDU A. Кабель включается прямо в торец блока, и пока он включён, защёлка M-CRPS не даёт вынуть блок.</li>
+            <li data-box="200,316,60,30"><strong>Кабель линии B.</strong> У каждого блока свой кабель питания и свой разъём, поэтому каждый блок подключается к сети отдельно.</li>
+            <li data-box="262,70,152,76"><strong>Блок питания 1.</strong> Стандартный съёмный блок формата CRPS: свой вентилятор, краевой разъём к шасси, обязательная горячая замена. Один его 3200 Вт покрывает максимум потребления шасси с запасом в 150 Вт.</li>
+            <li data-box="262,302,152,76"><strong>Блок питания 2.</strong> Такой же блок CRPS. При исправных обоих нагрузка делится между ними; если первый откажет, второй несёт всё шасси, а неисправный меняют на ходу.</li>
+            <li data-box="412,84,108,36"><strong>Постоянный ток от блока 1.</strong> Блок превращает переменный ток в постоянный низкого напряжения для плат. При КПД 94 % на 1000 Вт выхода он берёт из сети около 1064 Вт, и около 64 Вт уходит в тепло.</li>
+            <li data-box="412,316,108,36"><strong>Постоянный ток от блока 2.</strong> Второй вход в общее питание шасси. Блоки, работающие вместе, по стандарту M-CRPS делят нагрузку, и отказ одного не должен влиять на другой.</li>
+            <li data-box="430,186,164,76"><strong>Питание шасси.</strong> Постоянный ток для процессоров, памяти и накопителей обоих контроллеров. Даташит указывает энергопотребление шасси до 3050 Вт, и именно с этой цифрой сравнивают мощность одного блока.</li>
+            <li data-box="642,70,220,76"><strong>Верхний контроллер.</strong> Держит в кэш-памяти DDR5 записи, на которые хост уже получил ответ «записано». Без питания оперативная память теряет содержимое, поэтому кэш защищён батареями.</li>
+            <li data-box="642,302,220,76"><strong>Нижний контроллер.</strong> Тоже держит кэш в DDR5. Если пропадут обе линии питания, батарейные модули поддерживают оба контроллера (слайд 21).</li>
+            <li data-box="642,186,100,76"><strong>Батарея 1.</strong> Не ИБП: её задача — защитить данные в кэше при потере питания, а не держать систему при долгой аварии. По даташиту одна батарея обслуживает всю кэш-память системы.</li>
+            <li data-box="762,186,100,76"><strong>Батарея 2.</strong> Вторая батарея того же запаса. Поэтому отказ или обслуживание одной из них не снижает скорость, в отличие от IBM FlashSystem 9500, которая в таком случае переходит на сквозную запись.</li>
+          </ul>
+        </figure>
+
+        <p>Если сложить всё вместе, отказы питания распадаются на несколько случаев, и для каждого понятно, что держит систему:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Что случилось</th><th>Что питает шасси</th><th>Что заметит сервер банка</th></tr></thead>
+            <tbody>
+              <tr><td>Всё исправно</td><td>Оба блока питания, нагрузка поделена между ними</td><td>Ничего</td></tr>
+              <tr><td>Отказал один блок питания</td><td>Второй блок, его 3200 Вт хватает на всё шасси</td><td>Ничего; неисправный блок меняют горячей заменой</td></tr>
+              <tr><td>Пропала линия A</td><td>Блок питания, подключённый к линии B</td><td>Ничего</td></tr>
+              <tr><td>Пропали обе линии</td><td>Блоки питания без тока; батарейные модули поддерживают оба контроллера (слайд 21)</td><td>Данные в кэше защищены батареями — об этом следующий раздел</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Кэш, который переживает отключение</h2>
+        <h3>Почему кэш в опасности</h3>
+        <p>Оперативная память теряет содержимое, как только пропадает питание. IBM описывает это для своих контроллеров прямо: контроллер держит в энергозависимой памяти кэш и данные о своём состоянии (<a href="https://public.dhe.ibm.com/storage/EOS/flash_storwize/version86x/hardware_pdf/9k/fs9500_pdfguide.pdf">IBM FlashSystem 9500 Hardware Guide</a>, раздел «Batteries»). Для СХД это особенно неприятно. Сервер базы данных получил ответ «записано», как только запись легла в кэш, и считает транзакцию сохранённой. Если в этот момент обе линии питания пропадут, а кэш просто погаснет, база потеряет данные, которые уже подтвердила клиенту банка.</p>
+
+        <h3>Как батареи спасают кэш</h3>
+        <p>Батарее не обязательно держать систему часами: в описаниях IBM и NetApp ей достаточно дать контроллеру время переписать кэш на носитель, который хранит данные без питания. Документы YADRO называют только результат — защиту данных в кэше от потери электропитания, — а порядок действий подробно описывают другие производители. У IBM FlashSystem 9500 он такой (<a href="https://public.dhe.ibm.com/storage/EOS/flash_storwize/version86x/hardware_pdf/9k/fs9500_pdfguide.pdf">IBM FlashSystem 9500 Hardware Guide</a>):</p>
+        <ol>
+          <li>Питание пропало — контроллер переходит на батареи и продолжает обслуживать запросы как обычно.</li>
+          <li>Если питание вернулось в течение пяти секунд, на этом всё и заканчивается: короткий провал контроллер просто пережидает.</li>
+          <li>Если не вернулось, контроллер на энергии батарей записывает кэш и данные о своём состоянии на системные накопители; IBM называет это fire hose dump.</li>
+          <li>Закончив запись, контроллер штатно выключается.</li>
+          <li>При следующем включении контроллер не начинает работу, пока заряда батарей не хватает на такое же сохранение.</li>
+        </ol>
+        <p>У NetApp тот же приём: при потере питания без штатного выключения содержимое энергонезависимой памяти контроллера переносится на флеш-память, и индикатор мигает, пока перенос не закончится (<a href="https://docs.netapp.com/us-en/ontap-systems/c190/nvmem-nvram-battery-replace.html">NetApp AFF C190, Replace the NVMEM battery</a>).</p>
+        <p>Кэш с такой защитой в документации называют <strong>энергонезависимой кэш-памятью</strong>: это кэш, содержимое которого переживает потерю питания. IBM и NetApp добиваются этого связкой «батарея плюс перенос кэша на постоянный носитель». Сами модули DDR5 при этом остаются обычной оперативной памятью; энергонезависимым кэш делает защита вокруг неё. У TATLIN.AFA это записано так: «1 или 2 ТБ энергонезависимой кэш-памяти на базе DDR5 c двумя раздельными аккумуляторными батареями» (даташит, с. 1), батарейные модули защищают данные в кэш-памяти от потери электропитания (презентация, слайд 21).</p>
+
+        <figure class="photo">
+          <img src="images/afa-psu-battery.jpg" alt="Блок питания с вентилятором, разъёмом и оранжевой ручкой, а за ним длинный модуль с двумя рядами цилиндрических элементов и вентиляторами в дальнем конце" loading="lazy">
+          <figcaption>На что смотреть: слайд о батарейных модулях. Спереди — блок питания CRPS с вентилятором, разъёмом для кабеля и ручкой, за ним в глубину уходит батарейный модуль с двумя рядами цилиндрических аккумуляторных элементов.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 21</span></figcaption>
+        </figure>
+
+        <h3>Почему батарей две и каждая держит весь кэш</h3>
+        <p>Батарея стареет и иногда отказывает, и важно, что происходит с системой в этот момент. У IBM FlashSystem 9500 контроллер, потерявший батарейную защиту, уходит из работы, а оставшийся контроллер переходит в режим сквозной записи (write-through): хост получает ответ только после того, как данные легли на накопители, а не в кэш (<a href="https://public.dhe.ibm.com/storage/EOS/flash_storwize/version86x/hardware_pdf/9k/fs9500_pdfguide.pdf">IBM FlashSystem 9500 Hardware Guide</a>). Запись без кэша медленнее, и сервер банка почувствовал бы это как рост задержки.</p>
+        <p>TATLIN.AFA решает эту задачу запасом. По даташиту каждая из двух батарей способна обслужить всю кэш-память системы, и это, как сказано там же, исключает влияние на скорость работы даже при сбое одной из них (с. 1). Презентация добавляет, что одна батарея может поддержать оба контроллера и производительность сохраняется во время обслуживания батарей и блоков питания (слайд 21). То есть для батарей действует та же схема 1+1, что и для блоков питания: одной достаточно, вторая страхует.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Батарейные модули в контроллерах СХД — не источник бесперебойного питания (ИБП). У IBM FlashSystem 9500 их задача — дать контроллеру время сохранить кэш и штатно выключиться, а не держать систему в работе при долгой аварии, и IBM в том же руководстве советует ставить ИБП, если нужно избежать длительных перерывов в доступе к данным. Если банку нужна работа без остановки при отключении электричества в здании, это задача ИБП дата-центра, а не батарей внутри СХД.</p>
+        </div>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a9/MGE_Uninterruptible_Power_Supply_at_NERSC.jpg/1280px-MGE_Uninterruptible_Power_Supply_at_NERSC.jpg" alt="Ряд светлых шкафов в рост человека с вентиляционными решётками, экраном управления и табличкой UPS — промышленный ИБП MGE в вычислительном центре NERSC" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: так выглядит типичный ИБП уровня дата-центра — не модуль внутри шасси, а ряд отдельных шкафов в рост человека с решётками для охлаждения, экраном управления и табличкой «UPS» (английское название ИБП). Такой ИБП питает целые ряды стоек, тогда как батарейный модуль СХД помещается рядом с блоком питания.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:MGE_Uninterruptible_Power_Supply_at_NERSC.jpg">Wikimedia Commons</a>, автор Derrick Coetzee, CC0</span></figcaption>
+        </figure>
+
+        <h2>CRU: что заказчик меняет сам</h2>
+        <p>Резервирование покупает время, но отказавший блок питания или батарею всё равно нужно заменить, и чем быстрее, тем короче период, когда система живёт без страховки. Производители делят сменные детали на два вида. <strong>CRU</strong> (customer replaceable unit) — деталь, которую заказчик меняет сам, без выезда инженера производителя. Её противоположность — FRU (field replaceable unit), деталь, которую меняет только сервисный инженер производителя или авторизованного партнёра (<a href="https://www.ibm.com/support/pages/node/805212">IBM, Customer Replaceable Units FAQ</a>). Для замены CRU не нужно ждать визита инженера, поэтому система быстрее возвращается к полному резервированию.</p>
+        <p>YADRO в презентации TATLIN.AFA пишет о «готовности к подходу CRU» и о доступе к компонентам спереди и сзади (слайд 17), о большем числе компонентов с горячей заменой и обслуживании без выдвижения шасси и почти без инструментов (слайд 18), а в разделе о сервисе — «Переходим на CRU везде, где возможно» (слайд 55). Блок питания CRPS с ручкой и защёлкой, выходящий на тыльную сторону, — как раз такая деталь, которую удобно менять на ходу. Какие именно компоненты TATLIN.AFA отнесены к CRU, определяет сервисный договор и документация на систему.</p>
+
+        <h2>Питание в карточке инсталляции</h2>
+        <p>В карточке инсталляции банка (в последний раз она обновлялась в <a href="08-drives.html">главе 8</a>, где появились накопители) уточнены строки о питании, заведённые ещё в главе 2:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Блоки питания</td><td>2 × CRPS 3200 Вт, резервирование 1+1, энергоэффективность 94 %</td><td>Один блок покрывает максимум потребления шасси (3050 Вт); отказ блока или пропадание одной линии, если блоки включены в PDU A и PDU B, не останавливают базу процессинга, а замена идёт на ходу</td></tr>
+              <tr><td>Батарейные модули</td><td>2, каждый держит весь кэш (1 ТБ DDR5)</td><td>Данные в кэше, в том числе записи, на которые <code>db-proc-01</code> уже получил ответ, защищены от потери электропитания; отказ или обслуживание одной батареи не снижает скорость</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Питание в СХД защищено двумя слоями. Первый не даёт ему пропасть: два блока питания стандартного формата CRPS по схеме 1+1, каждый из которых в одиночку тянет всё шасси (3200 Вт против максимума 3050 Вт), и две независимые линии в стойке, по одной на блок. Второй защищает данные, если питание всё-таки пропало целиком: кэш живёт в обычной оперативной памяти, и данные в нём защищают батареи. Энергонезависимым кэш делает защита вокруг памяти, а не сами модули DDR5.</p>
+        <p>Из главы стоит унести и привычку проверять запас. Резервирование работает, только если запасной модуль справляется со всей нагрузкой: блок питания — с потреблением шасси, батарея — со всем объёмом кэша. Именно поэтому даташит TATLIN.AFA отдельно оговаривает, что каждая батарея обслуживает всю кэш-память: иначе отказ батареи обернулся бы потерей скорости. А удобство замены, на которое YADRO делает ставку, переходя на CRU, решает, как долго система проживёт без второго экземпляра.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Блоки питания и батареи задублированы, но кэш с данными банка по-прежнему находится внутри контроллера, а контроллер — тоже деталь, которая может отказать целиком. Тогда никакая батарея не поможет: память отказавшего контроллера недоступна, даже если она под напряжением. Как СХД переживает потерю целого контроллера и при этом не теряет данные из кэша, разбирает <a href="10-dual-controllers.html">следующая глава</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1: две батареи, каждая обслуживает всю кэш-память, энергонезависимый кэш DDR5; с. 6: блоки питания 2 × 3200 Вт 1+1 с горячей заменой и аккумуляторным модулем, энергопотребление до 3050 Вт.</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 17: «готовность к подходу CRU»; слайд 18: обслуживание без выдвижения шасси; слайд 19: 2 блока питания CRPS, энергоэффективность 94 %; слайды 20–21: резервирование, батарейные модули, одна батарея поддерживает оба контроллера; слайд 55: «Переходим на CRU везде, где возможно».</li>
+          <li><a href="https://www.opencompute.org/projects/server/mhs/dc-mhs-specs-and-designs/">OCP DC-MHS: M-CRPS Base Specification 1.06</a> — «Scope» и введение: происхождение от Intel Legacy CRPS; раздел 2: размеры корпуса, вентилятор, краевой разъём; раздел 6: КПД по методике 80 PLUS; 7.12: горячая замена и защёлка; 7.13: разделение нагрузки, конфигурации 1+1, 2+1, 3+1, 2+2.</li>
+          <li><a href="https://www.belfuse.com/resource-library/tech-paper/80-plus-why-you-need-titanium-power-supplies-in-your-data-center">Bel Fuse: 80 PLUS — Why You Need Titanium Power Supplies</a> — определение КПД, потери уходят в тепло, таблица уровней 80 PLUS для блоков с резервированием на 230 В.</li>
+          <li><a href="https://www.astrodynetdi.com/blog/n-1-redundancy-explained">Astrodyne TDI: N+1 Redundancy Explained</a> — определение N+1 и пример с восемью и девятью модулями.</li>
+          <li><a href="https://pubs.lenovo.com/xcc/nn1ik_c_powerredundancy">Lenovo XClarity Controller: Power redundancy</a> — режимы N+N, N+1 и режим без резервирования, в котором сервер снижает производительность при отказе блока.</li>
+          <li><a href="https://public.dhe.ibm.com/storage/EOS/flash_storwize/version86x/hardware_pdf/9k/fs9500_pdfguide.pdf">IBM FlashSystem 9500 Hardware Guide</a> — раздел «Batteries» (с. 34–35): сохранение кэша на системные накопители при пропадании питания, пять секунд ride-through, режим write-through при отказе батареи, совет ставить ИБП; с. 78 и 172: кабели к разным цепям и разным PDU.</li>
+          <li><a href="https://docs.netapp.com/us-en/ontap-systems/c190/nvmem-nvram-battery-replace.html">NetApp AFF C190: Replace the NVMEM battery</a> — перенос содержимого NVMEM на флеш-память при потере питания и поведение индикатора.</li>
+          <li><a href="https://www.ibm.com/support/pages/node/805212">IBM: Customer Replaceable Units (CRU) FAQ</a> — определения CRU и FRU.</li>
+          <li><a href="https://en.wikipedia.org/wiki/IEC_60320">Wikipedia: IEC 60320</a> — нумерация разъёмов (вилка на устройстве на единицу больше разъёма на кабеле), номинальный ток C13/C14 (10 А) и C19/C20 (16 А), применение C19/C20 в серверах, ИБП и PDU.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

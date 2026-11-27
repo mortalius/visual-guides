@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 18. Синтез: путь записи и чтение даташита — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="18-synthesis">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 18 · ~20 мин</p>
+          <h1>Синтез: путь записи и чтение даташита</h1>
+          <p class="meta">Предыдущая: <a href="17-infrastructure.html">глава 17</a> · Следующая: <a href="91-cheatsheet.html">шпаргалка</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>провести одну запись транзакции банка от базы данных до флеш-памяти NAND и обратно и назвать, на каком шаге хост получает ответ;</li>
+              <li>объяснить, что происходит при чтении тех же данных, когда они есть в кэше и когда их нет;</li>
+              <li>назвать четыре параметра профиля нагрузки и проверить по ним, относится ли цифра производителя к своей задаче;</li>
+              <li>прочитать даташит TATLIN.AFA строку за строкой и для каждой строки найти главу курса и следствие для пользователя;</li>
+              <li>перевести фразу с созвона («слив тормозит», «ребилд идёт») в звено пути и в последствия для задержки, IOPS или доступности.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Семнадцать глав разбирали СХД по частям: шасси, процессор, память, шина, карты, накопители, питание, два контроллера, протоколы, кэш, защита, пул, отказы, инфраструктура. Каждая часть объяснена, но на созвоне их обсуждают вперемешку, а заказчик видит не части, а одну величину: сколько ждёт его транзакция. Остался вопрос, как эти части складываются в один путь и где на нём тратится время.</p>
+        <p>Второй вопрос — документ, с которого начинается любой разговор о продукте. Это <strong>даташит</strong>: короткий документ производителя с характеристиками продукта, по которому заказчик сравнивает системы и составляет требования. Даташит TATLIN.AFA помещается на шесть страниц, но почти каждая его строка опирается на одну из глав курса, а цифры в нём без условий замера легко прочитать неверно. Глава собирает курс в две картины: путь одной транзакции банка через все компоненты и даташит, прочитанный строка за строкой.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Хост отправляет СХД операции ввода-вывода, а пользователь чувствует их как IOPS и задержку (<a href="01-storage-basics.html">глава 1</a>); операции приходят через порты frontend (<a href="07-network-cards.html">глава 7</a>) на накопители NVMe (<a href="08-drives.html">глава 8</a>). Кэш-память СХД принимает запись (<a href="04-memory-cache.html">глава 4</a>), по общему принципу двухконтроллерных СХД зеркалирование кэша держит копию записи у второго контроллера, и failover передаёт ему работу при отказе (<a href="10-dual-controllers.html">глава 10</a>). Слив кэша позже переносит данные на накопители (<a href="13-io-path.html">глава 13</a>). На накопители данные ложатся страйпами T-RAID (<a href="14-data-protection.html">глава 14</a>), через косвенную адресацию и компрессию (<a href="15-pools-thin.html">глава 15</a>). RPO — сколько последних записей допустимо потерять при аварии площадки (<a href="17-infrastructure.html">глава 17</a>).</p>
+        </div>
+
+        <h2>Одна транзакция от базы до флеш-памяти</h2>
+        <p>Покупатель прикладывает карту к терминалу, и база процессинга на <code>db-proc-01</code> фиксирует транзакцию: отправляет в СХД запись размером 8 КБ и ждёт ответа. Пока ответа нет, платёж не проведён. Ниже эта запись пройдена через все компоненты, о которых шла речь в курсе, с номерами шагов; те же номера стоят на схеме.</p>
+        <figure class="diagram" style="--svg-min: 1280px">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:18-synthesis-1 -->
+<svg viewBox="0 0 1280 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="18-synthesis-1-title 18-synthesis-1-desc" id="d-18-synthesis-1-root">
+<title id="18-synthesis-1-title">Путь одной записи 8 КБ через TATLIN.AFA</title>
+<desc id="18-synthesis-1-desc">Запись транзакции от СУБД на db-proc-01 проходит файловую систему, multipath, HBA, FC-сеть, карту FC, PCIe, ядро и кэш верхнего контроллера, получает подтверждение из кэша (копия в кэш второго контроллера — общий принцип двухконтроллерных СХД), а позже при сливе кэша уходит через компрессию, косвенную адресацию и T-RAID 14+2 на накопители NVMe и во флеш-память NAND.</desc>
+<defs>
+      <style>
+      #d-18-synthesis-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-18-synthesis-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-18-synthesis-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-18-synthesis-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-18-synthesis-1-18-synthesis-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-18-synthesis-1-18-synthesis-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="40" width="216" height="496" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="44" width="38.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="55.4" y="53" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ХОСТ</text>
+<rect x="256" y="40" width="200" height="496" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="268" y="44" width="38.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="287.4" y="53" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">СЕТЬ</text>
+<rect x="472" y="40" width="544" height="496" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="484" y="44" width="119.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="543.7" y="53" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">КОНТРОЛЛЕРЫ A И B</text>
+<rect x="1032" y="40" width="224" height="496" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="1044" y="44" width="76.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="1082.0" y="53" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">НАКОПИТЕЛИ</text>
+<path d="M 132,128 V 164" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 132,224 V 260" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 132,320 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 216,380 H 268" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 104,416 V 468 Q 104,476 112,476 H 268" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 444,380 H 500" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 592,356 V 324" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 592,260 V 228" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 592,164 V 132" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 680,88 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 500,104 H 220" fill="none" stroke="#eb6c36" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow-accent)"/>
+<path d="M 680,116 H 740 Q 748,116 748,124 V 188 Q 748,196 756,196 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 904,228 V 260" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 992,292 H 1052" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<path d="M 1144,324 V 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-1-18-synthesis-1-arrow)"/>
+<rect x="317.6" y="82" width="84.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="360" y="91" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ПОДТВЕРЖДЕНИЕ</text>
+<rect x="706.4" y="66" width="79.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="746" y="75" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ИНТЕРКОННЕКТ</text>
+<rect x="665.2" y="148" width="73.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="702" y="157" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ПОЗЖЕ: СЛИВ</text>
+<rect x="40" y="68" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="68" width="184" height="60" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="76" width="15.0" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="55.5" y="85" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1</text>
+<text x="132.0" y="105" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">СУБД</text>
+<text x="132.0" y="119" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01: запись 8 КБ</text>
+<rect x="40" y="164" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="164" width="184" height="60" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="172" width="15.0" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="55.5" y="181" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2</text>
+<text x="132.0" y="201" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Файловая система</text>
+<text x="132.0" y="215" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">на томе 20 ТБ (LUN)</text>
+<rect x="40" y="260" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="260" width="184" height="60" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="268" width="15.0" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="55.5" y="277" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3</text>
+<text x="132.0" y="297" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Multipath</text>
+<text x="132.0" y="311" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">выбирает 1 из 4 путей</text>
+<rect x="40" y="356" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="356" width="184" height="60" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="364" width="15.0" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="55.5" y="373" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4</text>
+<text x="132.0" y="393" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">HBA</text>
+<text x="132.0" y="407" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">порт FC 32 Гбит/с</text>
+<rect x="268" y="350" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="268" y="350" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="276" y="358" width="15.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="283.5" y="367" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5</text>
+<text x="356.0" y="387" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FC fabric A</text>
+<text x="356.0" y="401" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">коммутатор сети A</text>
+<rect x="268" y="446" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="268" y="446" width="176" height="60" rx="6" fill="#ffffff" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="276" y="454" width="15.0" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="283.5" y="463" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5</text>
+<text x="356.0" y="483" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FC fabric B</text>
+<text x="356.0" y="497" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">запасные пути</text>
+<rect x="500" y="356" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="356" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="508" y="364" width="15.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="515.5" y="373" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6</text>
+<text x="592.0" y="393" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карта FC</text>
+<text x="592.0" y="407" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">frontend, слот PCIe</text>
+<rect x="500" y="260" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="260" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="508" y="268" width="15.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="515.5" y="277" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">7</text>
+<text x="592.0" y="297" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PCIe Gen5</text>
+<text x="592.0" y="311" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">линии к процессору</text>
+<rect x="500" y="164" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="164" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="508" y="172" width="15.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="515.5" y="181" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">8</text>
+<text x="592.0" y="201" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро CPU</text>
+<text x="592.0" y="215" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">очередь запросов</text>
+<rect x="500" y="68" width="180" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="500" y="68" width="180" height="60" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="508" y="76" width="15.0" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="515.5" y="85" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">9</text>
+<text x="590.0" y="105" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Кэш-память СХД</text>
+<text x="590.0" y="119" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">DDR5, write-back</text>
+<rect x="812" y="68" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="812" y="68" width="184" height="60" rx="6" fill="#ffffff" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="820" y="76" width="20.0" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="830.0" y="85" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">10</text>
+<text x="904.0" y="105" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Кэш контроллера B</text>
+<text x="904.0" y="119" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">копия: общий принцип</text>
+<rect x="812" y="164" width="184" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="812" y="164" width="184" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="820" y="172" width="20.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="830.0" y="181" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">12</text>
+<text x="904.0" y="201" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Компрессия</text>
+<text x="904.0" y="215" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">LZ4 · карта адресов</text>
+<rect x="812" y="260" width="184" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="812" y="260" width="184" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="820" y="268" width="20.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="830.0" y="277" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">13</text>
+<text x="904.0" y="297" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">T-RAID 14+2</text>
+<text x="904.0" y="311" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">страйп на 16 SSD</text>
+<rect x="1052" y="260" width="184" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="1052" y="260" width="184" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="1060" y="268" width="20.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="1070.0" y="277" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">14</text>
+<text x="1144.0" y="297" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">NVMe SSD U.2</text>
+<text x="1144.0" y="311" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">24 шт., 3,84 ТБ</text>
+<rect x="1052" y="356" width="184" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="1052" y="356" width="184" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="1060" y="364" width="20.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="1070.0" y="373" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">15</text>
+<text x="1144.0" y="393" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Флеш-память NAND</text>
+<text x="1144.0" y="407" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ячейки внутри SSD</text>
+<line x1="24" y1="556" x2="1256" y2="556" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<line x1="40" y1="580" x2="72" y2="580" stroke="#4f5d75" stroke-width="1.2"/>
+<text x="80" y="583" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">путь данных записи</text>
+<line x1="260" y1="580" x2="292" y2="580" stroke="#eb6c36" stroke-width="1.6" stroke-dasharray="5,4"/>
+<text x="300" y="583" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">шаг 11: ответ хосту из кэша</text>
+<line x1="520" y1="580" x2="552" y2="580" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4"/>
+<text x="560" y="583" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">общий принцип или запасной путь, а не основной поток TATLIN</text>
+</svg>
+<!-- /DIAGRAM:18-synthesis-1 -->
+          </div>
+          <figcaption>Запись 8 КБ проходит хост, FC-сеть и контроллер до кэша (шаги 1–10), ответ хосту уходит из кэша (шаг 11), а на накопители данные попадают позже, при сливе кэша (шаги 12–15). Копия в кэш второго контроллера — общий принцип двухконтроллерных СХД.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="38,66,188,64"><strong>1 · СУБД.</strong> База процессинга фиксирует транзакцию по карте покупателя и ждёт ответа: пока его нет, платёж не проведён. Задержка транзакции — всё время от шага 1 до шага 11, и банк требует меньше 1 мс.</li>
+            <li data-box="38,162,188,64"><strong>2 · Файловая система.</strong> Превращает запись в файл базы в номера блоков ресурса. Ресурс у банка — 20 ТБ, а TATLIN.AFA допускает до 650 ТБ на ресурс (глава 11).</li>
+            <li data-box="38,258,188,64"><strong>3 · Multipath.</strong> Выбирает один из четырёх путей и при отказе переводит команды на оставшиеся; если отказал контроллер, команды уходят на пути к выжившему. На ресурс допускается до 16 физических портов.</li>
+            <li data-box="38,354,188,64"><strong>4 · HBA.</strong> Отправляет команду SCSI и 8 КБ данных в FC-сеть. Порт 32 Гбит/с даёт около 3,2 ГБ/с в каждую сторону, два порта — около 6,4 ГБ/с при потребности банка 1,6 ГБ/с.</li>
+            <li data-box="266,348,180,160"><strong>5 · FC fabric A и B.</strong> Сеть доставляет команду и данные без потерь (главы 7, 12). Эта запись идёт через fabric A, а через fabric B проходят запасные пути, на которые multipath переводит команды при отказе.</li>
+            <li data-box="498,354,188,64"><strong>6 · Карта FC.</strong> Порт frontend, который принимает команду в контроллере. На систему приходится до 20 портов FC (главы 6, 7).</li>
+            <li data-box="498,258,188,64"><strong>7 · PCIe Gen5.</strong> Везёт данные от карты к процессору и памяти: слот Gen5 x16 пропускает около 63 ГБ/с в каждую сторону (глава 5). Передача по шине — не самое медленное слагаемое задержки.</li>
+            <li data-box="498,162,188,64"><strong>8 · Ядро CPU.</strong> Разбирает команду; сколько операция простоит в очереди, зависит от рассадки ядер и балансировки (глава 13). Ожидание в очередях и работа программ — самые медленные слагаемые задержки записи.</li>
+            <li data-box="498,66,184,64"><strong>9 · Кэш-память СХД.</strong> Принимает 8 КБ в оперативную память: 1 ТБ DDR5 ECC, обращение около 100 нс. От пропадания питания кэш защищают два батарейных модуля, и каждый держит весь кэш (глава 9).</li>
+            <li data-box="810,66,188,64"><strong>10 · Кэш контроллера B.</strong> По общему принципу двухконтроллерных СХД копия защищает запись от отказа контроллера A; интерконнект RDMA 200 Гбит/с передаёт 8 КБ примерно за 0,3 мкс. В материалах YADRO этот шаг для TATLIN.AFA не описан, поэтому линия на схеме пунктирная.</li>
+            <li data-box="810,162,188,68"><strong>12 · Компрессия и карта адресов.</strong> Слив кэша позже переносит данные на накопители сжатыми LZ4 кусками по 4 КБ в любое свободное место пула (главы 13, 15). На схеме это этап пути, а не точное место в программе TATLIN.OS.</li>
+            <li data-box="810,258,188,68"><strong>13 · T-RAID 14+2.</strong> Раскладывает данные страйпом и добавляет избыточность: 87,5 % страйпа занимают данные, и пул переживает два отказа накопителя (глава 14).</li>
+            <li data-box="1050,258,188,160"><strong>14–15 · NVMe SSD и NAND.</strong> Хранят данные постоянно: 24 накопителя по 3,84 ТБ, 1 DWPD; по презентации «все диски доступны обоим контроллерам». В задержку записи они не входят: данные доходят до них при сливе, крупными пачками.</li>
+            <li data-box="226,80,272,28"><strong>11 · Подтверждение.</strong> Ответ хосту уходит из кэша, и здесь кончается задержка, которую видит банк; на FC это 330 900 IOPS записи 8 КБ при 0,5 мс (слайд 46). Если средний поток записи выше того, что принимают накопители, кэш заполняется, и подтверждения приходят со скоростью слива.</li>
+          </ul>
+        </figure>
+        <p>Схема показывает, кто кому передаёт данные. Таблица ниже добавляет к каждому шагу то, что на схеме не видно: чем звено ограничивает пользователя, какое число из даташита или из глав к нему относится и где об этом подробно.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Шаг</th><th>Звено</th><th>Что оно решает для пользователя</th><th>Число</th><th>Глава</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>СУБД на <code>db-proc-01</code></td><td>Задержка транзакции — всё время от шага 1 до шага 11</td><td>требование банка: меньше 1 мс</td><td><a href="01-storage-basics.html">1</a></td></tr>
+              <tr><td>2</td><td>Файловая система на томе</td><td>Превращает запись в файл базы в номера блоков ресурса</td><td>ресурс 20 ТБ; до 650 ТБ на ресурс</td><td><a href="11-block-file-access.html">11</a></td></tr>
+              <tr><td>3</td><td>Multipath</td><td>Выбирает один из четырёх путей и при отказе переводит команды на оставшиеся</td><td>4 пути; до 16 физических портов на ресурс</td><td><a href="12-access-protocols.html">12</a></td></tr>
+              <tr><td>4–5</td><td>HBA и FC-сеть</td><td>Доставляют команду SCSI и 8 КБ данных по сети без потерь</td><td>32 Гбит/с, ≈3,2 ГБ/с в каждую сторону на порт</td><td><a href="07-network-cards.html">7</a>, <a href="12-access-protocols.html">12</a></td></tr>
+              <tr><td>6</td><td>Карта FC (frontend)</td><td>Принимает команду в контроллере</td><td>до 20 портов FC на систему</td><td><a href="06-card-form-factors.html">6</a>, <a href="07-network-cards.html">7</a></td></tr>
+              <tr><td>7</td><td>PCIe</td><td>Везёт данные от карты к процессору и памяти</td><td>слот Gen5 x16, ≈63 ГБ/с в каждую сторону</td><td><a href="05-pcie.html">5</a></td></tr>
+              <tr><td>8</td><td>Ядро и очередь запросов</td><td>Разбирает команду; от рассадки ядер и балансировки зависит, сколько операция стоит в очереди</td><td>4 процессора Xeon 5-го поколения на систему</td><td><a href="03-cpu.html">3</a>, <a href="13-io-path.html">13</a></td></tr>
+              <tr><td>9</td><td>Кэш-память СХД</td><td>Принимает 8 КБ в оперативную память</td><td>1 ТБ DDR5 ECC; обращение ≈100 нс</td><td><a href="04-memory-cache.html">4</a></td></tr>
+              <tr><td>10</td><td>Копия в кэш контроллера B</td><td>По общему принципу защищает запись от отказа контроллера A</td><td>интерконнект RDMA 200 Гбит/с; передача 8 КБ ≈0,3 мкс</td><td><a href="10-dual-controllers.html">10</a></td></tr>
+              <tr><td>11</td><td>Подтверждение записи</td><td>Здесь кончается задержка, которую видит банк</td><td>FC: 330 900 IOPS записи 8 КБ при 0,5 мс (слайд 46)</td><td><a href="13-io-path.html">13</a></td></tr>
+              <tr><td>12</td><td>Слив кэша, компрессия, карта адресов</td><td>Позже переносит данные на накопители, сжатыми, в любое свободное место пула</td><td>LZ4, куски по 4 КБ</td><td><a href="13-io-path.html">13</a>, <a href="15-pools-thin.html">15</a></td></tr>
+              <tr><td>13</td><td>T-RAID 14+2</td><td>Раскладывает данные страйпом и добавляет избыточность</td><td>87,5 % страйпа под данные; переживает 2 отказа</td><td><a href="14-data-protection.html">14</a></td></tr>
+              <tr><td>14–15</td><td>NVMe SSD и флеш-память NAND</td><td>Хранят данные постоянно; по презентации «все диски доступны обоим контроллерам»</td><td>24 × 3,84 ТБ, 1 DWPD</td><td><a href="08-drives.html">8</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Что входит в задержку записи, а что нет</h3>
+        <p>Граница проходит по шагу 11. До него операция проходит хост, сеть, карту, шину, ядро, память и, по общему принципу, копию во второй контроллер; всё это электроника и программы, и самые медленные слагаемые здесь — ожидание в очередях и работа программ на обеих сторонах, а не память и не передача по проводам (<a href="13-io-path.html">глава 13</a>). Накопители и NAND в задержку записи не входят: за них отвечает слив кэша, который идёт позже и крупными пачками. Поэтому All-NVMe система с кэшем подтверждает запись быстрее, чем пишет на флеш-память её самый быстрый накопитель.</p>
+        <p>Между шагами 11 и 14 подтверждённые данные лежат только в оперативной памяти. Их сохранность держится на двух механизмах. От пропадания питания кэш защищают батарейные модули: в TATLIN.AFA их два, и каждый держит весь кэш (<a href="09-power.html">глава 9</a>); как именно СХД сохраняет кэш при отключении, описано там же как общий механизм. От отказа контроллера в двухконтроллерных СХД обычно защищает копия у соседа из шага 10; в материалах YADRO этот шаг для TATLIN.AFA не описан, поэтому на схеме он показан пунктиром как общий принцип. Компрессия и запись в карту адресов происходят на пути записи до накопителей (<a href="15-pools-thin.html">глава 15</a>); на схеме они стоят между кэшем и пулом как этапы пути, а не как точное место в программе TATLIN.OS.</p>
+        <p>У записи в write-back есть условие, без которого вся картина не работает: средний поток записи не должен превышать того, что принимают накопители. Короткий всплеск кэш поглощает, а при постоянной перегрузке он заполняется, и подтверждения начинают приходить со скоростью слива (<a href="13-io-path.html">глава 13</a>). Тогда шаги 12–15 оказываются внутри задержки, и банк это замечает сразу.</p>
+
+        <h3>Обратный путь: чтение той же записи</h3>
+        <p>Через минуту база читает остаток по той же карте. Шаги 1–8 повторяются: команда чтения проходит файловую систему, multipath, сеть, карту, шину и попадает к ядру. Дальше ядро проверяет кэш. Если данные там есть — это попадание в кэш, — ответ уходит сразу из памяти, и чтение стоит почти столько же, сколько запись. Если данных нет, ядро находит по карте косвенной адресации, где в пуле лежит сжатый кусок, читает его с накопителей, распаковывает, оставляет копию в кэше и только потом отвечает. Промах добавляет к задержке работу накопителя: десятки микросекунд у серверного NVMe SSD (<a href="08-drives.html">глава 8</a>), плюс очередь перед ним.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:18-synthesis-2 -->
+<svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="18-synthesis-2-title 18-synthesis-2-desc" id="d-18-synthesis-2-root">
+<title id="18-synthesis-2-title">Чтение: попадание в кэш и промах</title>
+<desc id="18-synthesis-2-desc">Команда чтения после шагов 1–8 проверяет кэш: при попадании ответ уходит из памяти, при промахе контроллер находит кусок по карте косвенной адресации, читает его с накопителей NVMe, распаковывает, оставляет копию в кэше и отвечает хосту.</desc>
+<defs>
+      <style>
+      #d-18-synthesis-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-18-synthesis-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-18-synthesis-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-18-synthesis-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-18-synthesis-2-18-synthesis-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-18-synthesis-2-18-synthesis-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<path d="M 216,78 H 268" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-2-18-synthesis-2-arrow)"/>
+<path d="M 448,78 H 500" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-2-18-synthesis-2-arrow)"/>
+<path d="M 360,108 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-2-18-synthesis-2-arrow)"/>
+<path d="M 448,206 H 500" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-2-18-synthesis-2-arrow)"/>
+<path d="M 680,206 H 732" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-2-18-synthesis-2-arrow)"/>
+<path d="M 824,176 V 112" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-18-synthesis-2-18-synthesis-2-arrow)"/>
+<rect x="462.4" y="56" width="23.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="474" y="65" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ДА</text>
+<rect x="373.6" y="134" width="28.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="388" y="143" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">НЕТ</text>
+<rect x="40" y="48" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="48" width="176" height="60" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="56" width="25.0" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="60.5" y="65" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1–8</text>
+<text x="128.0" y="85" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Команда чтения</text>
+<text x="128.0" y="99" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">как у записи</text>
+<rect x="272" y="48" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="272" y="48" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="280" y="56" width="15.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="287.5" y="65" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">9</text>
+<text x="360.0" y="85" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Данные в кэше?</text>
+<text x="360.0" y="99" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">проверка ядром</text>
+<rect x="504" y="48" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="504" y="48" width="176" height="60" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="512" y="56" width="25.0" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="524.5" y="65" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HIT</text>
+<text x="592.0" y="85" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ответ из памяти</text>
+<text x="592.0" y="99" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">≈100 нс на обращение</text>
+<rect x="736" y="48" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="736" y="48" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="744" y="56" width="25.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="756.5" y="65" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OUT</text>
+<text x="824.0" y="85" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Копия в кэш, ответ</text>
+<text x="824.0" y="99" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">следующее чтение — hit</text>
+<rect x="272" y="176" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="272" y="176" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="280" y="184" width="25.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="292.5" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MAP</text>
+<text x="360.0" y="213" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карта адресов</text>
+<text x="360.0" y="227" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">где кусок в пуле</text>
+<rect x="504" y="176" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="504" y="176" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="512" y="184" width="25.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="524.5" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SSD</text>
+<text x="592.0" y="213" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Чтение с NVMe SSD</text>
+<text x="592.0" y="227" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">десятки мкс + очередь</text>
+<rect x="736" y="176" width="176" height="60" rx="6" fill="#f5f5f5"/>
+<rect x="736" y="176" width="176" height="60" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="744" y="184" width="25.0" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="756.5" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LZ4</text>
+<text x="824.0" y="213" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Распаковка</text>
+<text x="824.0" y="227" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сжатый кусок → 4 КБ</text>
+<text x="480" y="276" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">промах добавляет к задержке карту, накопитель и распаковку; попадание отвечает сразу</text>
+</svg>
+<!-- /DIAGRAM:18-synthesis-2 -->
+          </div>
+          <figcaption>Чтение расходится на шаге 9: при попадании ответ уходит из памяти, при промахе к задержке добавляются поиск в карте адресов, чтение с накопителя и распаковка.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="38,46,180,64"><strong>Команда чтения.</strong> Через минуту база читает остаток по той же карте. Команда проходит те же звенья, что запись: файловую систему, multipath, сеть, карту и шину — и попадает к ядру.</li>
+            <li data-box="270,46,180,64"><strong>Данные в кэше?</strong> На шаге 9 ядро проверяет кэш, и здесь чтение расходится с записью на две ветки.</li>
+            <li data-box="502,46,180,64"><strong>Ответ из памяти.</strong> Попадание в кэш: ответ уходит сразу из оперативной памяти, и чтение стоит почти столько же, сколько запись.</li>
+            <li data-box="734,46,180,68"><strong>Копия в кэш, ответ.</strong> После промаха ядро оставляет копию прочитанных данных в кэше и только потом отвечает хосту. Поэтому следующее чтение тех же данных становится попаданием.</li>
+            <li data-box="270,174,180,64"><strong>Карта адресов.</strong> По карте косвенной адресации ядро находит, где в пуле лежит сжатый кусок с нужными данными (глава 15).</li>
+            <li data-box="502,174,180,64"><strong>Чтение с NVMe SSD.</strong> Главная добавка промаха: десятки микросекунд у серверного NVMe SSD (глава 8) плюс очередь перед ним. Если накопитель отказал, T-RAID восстанавливает недостающую часть страйпа по остальным, и ответ всё равно приходит.</li>
+            <li data-box="734,174,180,64"><strong>Распаковка.</strong> В пуле данные лежат сжатыми LZ4, поэтому прочитанный кусок распаковывается до 4 КБ, прежде чем попасть в кэш и к хосту.</li>
+            <li data-box="448,54,54,28"><strong>Да.</strong> Попадание: ни карта адресов, ни накопитель не нужны, ответ готов в памяти.</li>
+            <li data-box="346,110,62,60"><strong>Нет.</strong> Промах: к задержке добавляются поиск в карте адресов, чтение с накопителя и распаковка — три шага нижнего ряда.</li>
+          </ul>
+        </figure>
+        <p>Если накопитель, на котором лежит нужный кусок, отказал, чтение всё равно выполняется: T-RAID восстанавливает недостающую часть страйпа по остальным (<a href="14-data-protection.html">глава 14</a>), а пул работает в деградированном режиме, пока идёт ребилд (<a href="16-failures-recovery.html">глава 16</a>). Если отказал контроллер, multipath на <code>db-proc-01</code> переводит команды на пути к выжившему контроллеру, и чтение идёт через него (<a href="10-dual-controllers.html">глава 10</a>). Банк в обоих случаях получает ответ; меняется только то, сколько он ждёт.</p>
+
+        <h2>Профиль нагрузки: при каких условиях получена цифра</h2>
+        <p>В главе 1 было видно, что у одной и той же TATLIN.AFA цифра IOPS меняется вдвое при смене условий замера. Условия замера называют <strong>профилем нагрузки</strong> — описанием потока операций, на котором измерена производительность: размер операции, доля чтений и записей, случайный или последовательный доступ и глубина очереди. Те же четыре параметра задаются в генераторе нагрузки fio, которым меряют СХД: размер операции (<code>bs</code>), доля чтений в смешанной нагрузке (<code>rwmixread</code>), характер доступа (последовательный <code>read</code>/<code>write</code> или случайный <code>randread</code>/<code>randwrite</code>/<code>randrw</code>) и число операций, которые одновременно находятся «в полёте» (<code>iodepth</code>).</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Что он меняет</th><th>У банка</th></tr></thead>
+            <tbody>
+              <tr><td>Размер операции</td><td>Мелкие операции дают много IOPS и мало ГБ/с, крупные — наоборот (пропускная способность = IOPS × размер)</td><td>8 КБ</td></tr>
+              <tr><td>Доля чтений и записей</td><td>Чтение может отвечать из кэша; запись в итоге требует слива на накопители, а по общему принципу — ещё и копии во второй контроллер</td><td>в основном запись транзакций; точную долю снимают с рабочей базы</td></tr>
+              <tr><td>Случайный или последовательный доступ</td><td>Последовательное чтение помогает опережающее чтение и крупные операции; случайный доступ так не ускоришь</td><td>случайный: транзакции разбросаны по базе</td></tr>
+              <tr><td>Глубина очереди</td><td>По закону Литтла задаёт, сколько операций одновременно внутри при данных IOPS и задержке (<a href="13-io-path.html">глава 13</a>)</td><td>200 000 IOPS × 1 мс = 200 операций</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Цифры производителя без профиля описывают систему, но не задачу. Презентация TATLIN.AFA приводит их сразу для нескольких профилей (слайд 48), и вместе с двумя другими слайдами получается такая таблица.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Профиль</th><th>Результат</th><th>Что в профиле не указано</th><th>Источник</th></tr></thead>
+            <tbody>
+              <tr><td>4 КБ, 100 % чтения, 100 % случайный доступ</td><td>2 000 000 IOPS</td><td>задержка, протокол</td><td>слайды 13, 48</td></tr>
+              <tr><td>Базы данных: 8 КБ, 70 % чтения</td><td>1 000 000 IOPS</td><td>задержка, протокол, характер доступа</td><td>слайд 48</td></tr>
+              <tr><td>Виртуализация: 32 КБ, 50 % чтения</td><td>500 000 IOPS</td><td>задержка, протокол</td><td>слайд 48</td></tr>
+              <tr><td>Аналитика: от 256 КБ, 100 % чтения</td><td>50 000 МБ/с</td><td>задержка; по сноске 4 даташита 50 ГБ/с относятся к NVMe/RoCE</td><td>слайд 48, даташит с. 1</td></tr>
+              <tr><td>Медиа: от 256 КБ, 100 % записи</td><td>30 000 МБ/с</td><td>задержка, протокол</td><td>слайд 48</td></tr>
+              <tr><td>8 КБ, 100 % записи, задержка 0,5 мс</td><td>от 330 900 (FC) до 690 600 (NVMe/RoCE) IOPS; по протоколам — <a href="12-access-protocols.html">глава 12</a></td><td>FC снят на другой тестовой системе, версии ПО различаются</td><td>слайд 46</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Для банка из этой таблицы годится не самая большая цифра, а самая близкая по профилю. Это последняя строка: те же 8 КБ, только запись, задержка указана, и среди протоколов есть FC, по которому подключены серверы БД. Строка «Базы данных» с миллионом IOPS ближе по названию, но задержки и протокола в ней нет, и проверить по ней требование «меньше 1 мс» нельзя. Сравнивать с требованием банка стоит замер FC, и вместе с отказом контроллера получается три цифры.</p>
+        <figure class="widget" data-kind="bars">
+          <figcaption>IOPS записи 8 КБ: требование банка, замер FC и оценка после отказа контроллера. Наведите на строку, чтобы увидеть, откуда цифра</figcaption>
+          <table>
+            <thead><tr><th>Сценарий</th><th>IOPS записи 8 КБ</th></tr></thead>
+            <tbody>
+              <tr data-detail="Столько операций хранилище должно выполнять в час пик платежей, с задержкой меньше 1 мс."><th scope="row">Требование банка</th><td>200 000</td></tr>
+              <tr data-detail="Замер слайда 46 на 100 % записи при задержке 0,5 мс, то есть при половине допустимой."><th scope="row">FC, оба контроллера исправны</th><td>330 900</td></tr>
+              <tr data-detail="Грубая оценка снизу, а не измерение: граница слайда 28 «не более чем на 50 %», применённая к замеру слайда 46."><th scope="row">Сбалансированный режим после отказа контроллера</th><td>165 000</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <p>В штатном режиме FC перекрывает требование в 1,65 раза и при половине допустимой задержки. Пропускная способность тоже сходится с запасом: 200 000 × 8 КБ = 1,6 ГБ/с, а два порта HBA по 32 Гбит/с дают серверу около 6,4 ГБ/с в каждую сторону.</p>
+        <p>Отказ контроллера сдвигает расчёт, и именно эта оценка объясняет, почему банк выбрал режим гарантированной производительности (<a href="16-failures-recovery.html">глава 16</a>). В сбалансированном режиме максимальная производительность после потери контроллера может упасть до половины (слайд 28), и та же граница, применённая к замеру слайда 46, опускает систему ниже требования. Это не измерение: тест снят на 100 % записи 8 КБ при задержке 0,5 мс, а банку достаточно задержки меньше 1 мс, и при 1 мс у всех четырёх протоколов на графике IOPS выше. Но риск оценка показывает, и гарантированный режим его снимает: он сохраняет требуемую производительность при потере одного контроллера — по результатам внутренних тестов YADRO (слайд 29). Сколько IOPS останется на профиле банка, показывает только тестовый отказ; YADRO и сама предлагает в последнем шаге презентации: «проведите тесты на своей площадке» (слайд 63).</p>
+        <p>«Блок 8 КБ» на всех этих слайдах — размер одной операции, а не блок адресации тома (<a href="12-access-protocols.html">глава 12</a>).</p>
+
+        <h2>Даташит строка за строкой</h2>
+        <p>Даташит TATLIN.AFA — шесть страниц версии v3.8 от 02.11.2026. Две вещи в нём нужно прочитать раньше любой цифры. Первая — строка внизу каждой страницы: «Описанные технические характеристики являются целевыми и могут меняться», поэтому при сравнении указывают версию документа. Вторая — сноски. Сноска ¹ на первой странице говорит, что объём кэша может быть изменён; сноска ² — что функциональность «включена в план развития продукта и может быть недоступна на старте» (так помечены полки S24N, 72 накопителя и 2 ПБ, по презентации это версия 5.0); сноска ³ — что прирост «на 40–50 %» получен в сравнении с другими системами TATLIN по внутреннему тестированию YADRO; сноска ⁴ — что 50 ГБ/с относятся к подключению NVMe/RoCE. Таблицы ниже идут по разделам даташита. Строки об администрировании и совместимости (списки ОС, управление, оповещение, службы каталогов, климатические условия) в них не вошли: к устройству СХД они не относятся. Строки о шасси, которые уже есть в карточке инсталляции в конце главы, здесь не повторяются.</p>
+
+        <h3>Первая страница и общие характеристики</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Строка даташита</th><th>Что это</th><th>Глава</th><th>Что важно пользователю</th></tr></thead>
+            <tbody>
+              <tr><td>Производительность 2,000,000+ IOPS и до 50 ГБ/с⁴</td><td>Потолок системы на выгодном профиле</td><td><a href="01-storage-basics.html">1</a>, 18</td><td>Профиль 4 КБ, 100 % чтения (слайд 13); 50 ГБ/с — только по NVMe/RoCE. Для своей задачи ищут замер на своём профиле</td></tr>
+              <tr><td>Symmetric Active-Active, без привязки ресурса к контроллеру</td><td>Оба контроллера одинаково обслуживают любые данные</td><td><a href="10-dual-controllers.html">10</a></td><td>Все пути multipath несут нагрузку; отказ контроллера не отрезает данные</td></tr>
+              <tr><td>Контроллер хранения: 2 (+2 на каждый модуль S24N¹)</td><td>Два компьютера в одном шасси</td><td><a href="02-afa-tour.html">2</a>, <a href="10-dual-controllers.html">10</a></td><td>Нет единой точки отказа в обработке запросов</td></tr>
+              <tr><td>Процессоры: 4; процессоры со встроенными аппаратными ускорителями для компрессии</td><td>По 2 Xeon 5-го поколения на контроллер, ускорители Intel QAT</td><td><a href="03-cpu.html">3</a></td><td>Число ядер ограничивает IOPS; ускорители снимают сжатие с ядер</td></tr>
+              <tr><td>Кэш-память DDR5 2048 или 1024 ГБ ECC RAM; две раздельные батареи</td><td>Кэш-память СХД, защищённая батарейными модулями</td><td><a href="04-memory-cache.html">4</a>, <a href="09-power.html">9</a></td><td>Запись подтверждается из памяти; подтверждённое переживает пропадание питания</td></tr>
+              <tr><td>Минимум/максимум накопителей NVMe SSD: 12/24 (12/72 с S24N¹)</td><td>Сколько отсеков можно заполнить</td><td><a href="02-afa-tour.html">2</a>, <a href="08-drives.html">8</a></td><td>Систему можно купить наполовину заполненной и расширять пул</td></tr>
+              <tr><td>Максимальная неразмеченная ёмкость 720 ТБ (SSD 30 ТБ); 2 ПБ с S24N¹</td><td>Сырая ёмкость при самых больших накопителях</td><td><a href="15-pools-thin.html">15</a></td><td>Под данные остаётся меньше: из 92,16 ТБ банка — 76,8 ТБ при 14+2</td></tr>
+              <tr><td>Интерфейс подключения накопителей PCIe Gen4/Gen5</td><td>Шина от контроллера к каждому NVMe SSD</td><td><a href="05-pcie.html">5</a>, <a href="08-drives.html">8</a></td><td>До ≈7,88 (Gen4) или ≈15,75 ГБ/с (Gen5) на накопитель x4 в каждую сторону</td></tr>
+              <tr><td>Максимум портов: Ethernet 10/25 Гб/с — 32; Ethernet 100 Гб/с — 16; FC 16/32/64 Гб/с — 20</td><td>Сколько портов frontend помещается в слоты системы</td><td><a href="07-network-cards.html">7</a></td><td>Сколько хостов и путей можно подключить и сколько Гбит/с отдать им</td></tr>
+              <tr><td>NVMe SSD 1 DWPD: 1,92 … 30 ТБ; 3 DWPD: 3,2 … 25,6 ТБ</td><td>Модели накопителей по ёмкости и ресурсу записи</td><td><a href="08-drives.html">8</a></td><td>3 DWPD — для нагрузки с интенсивной записью, 1 DWPD — больше ёмкости за те же деньги</td></tr>
+              <tr><td>Доступ к данным: блочный</td><td>Хосты получают тома, а не файлы</td><td><a href="11-block-file-access.html">11</a></td><td>Файловую систему создаёт сам хост</td></tr>
+              <tr><td>Уровни защиты T-RAID: 8+1 … 8+8, 10+1 … 10+3, 14+1, 14+2</td><td>Выбор схемы N+M для пула</td><td><a href="14-data-protection.html">14</a></td><td>Обмен ёмкости на число переживаемых отказов</td></tr>
+              <tr><td>Протоколы доступа: FCP, iSCSI, NVMe/TCP, NVMe/RoCE</td><td>Чем хосты подключаются к ресурсам</td><td><a href="12-access-protocols.html">12</a></td><td>От протокола зависят IOPS при той же задержке (слайд 46)</td></tr>
+              <tr><td>Поддерживаемые платформы виртуализации</td><td>Гипервизоры, с которыми проверена совместимость</td><td><a href="17-infrastructure.html">17</a></td><td>Проверить свою платформу и версию по списку</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Лимиты системы</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Строка даташита</th><th>Что это</th><th>Глава</th><th>Что важно пользователю</th></tr></thead>
+            <tbody>
+              <tr><td>Пулов: 2 (8 с S24N); размер пула до 650 ТБ; накопителей в пуле до 24</td><td>Сколько общих ёмкостей можно сделать из накопителей</td><td><a href="15-pools-thin.html">15</a></td><td>В одном шасси — не больше двух пулов</td></tr>
+              <tr><td>Резервное пространство в пуле до 8 × объём накопителя</td><td>Распределённый резерв под ребилд</td><td><a href="14-data-protection.html">14</a></td><td>Ребилд не ждёт замены накопителя, но резерв уменьшает полезную ёмкость</td></tr>
+              <tr><td>Ресурсов: 2000 на систему и на пул; размер ресурса до 650 ТБ</td><td>Сколько томов можно создать и какого размера</td><td><a href="11-block-file-access.html">11</a></td><td>Важно для виртуализации и Kubernetes, где томов много</td></tr>
+              <tr><td>NVMe-подсистем 256; NS-ресурсов 1000 в подсистеме, 2000 всего</td><td>Подсистема NVMe — то, что СХД предъявляет хосту как NVMe-устройство; NS-ресурс — пространство имён, аналог тома</td><td><a href="12-access-protocols.html">12</a></td><td>Те же лимиты томов для хостов на NVMe-oF</td></tr>
+              <tr><td>Физических портов на 1 ресурс: 16</td><td>Через сколько портов СХД виден один том</td><td><a href="12-access-protocols.html">12</a></td><td>Потолок числа путей multipath к ресурсу</td></tr>
+              <tr><td>Хостов 1000, портов хостов 4000, хост-групп 500</td><td>Сколько серверов система может знать</td><td><a href="12-access-protocols.html">12</a></td><td>Масштаб одной СХД на всю инфраструктуру</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Репликация, снапшоты и оптимизация хранения</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Строка даташита</th><th>Что это</th><th>Глава</th><th>Что важно пользователю</th></tr></thead>
+            <tbody>
+              <tr><td>Асинхронная репликация: 2 массива; TATLIN.UNIFIED Gen2 и TATLIN.AFA; блочные ресурсы; протокол iSCSI; двунаправленная</td><td>Копия ресурсов на вторую систему на другой площадке</td><td><a href="17-infrastructure.html">17</a></td><td>Нужна вторая TATLIN и сеть Ethernet между площадками</td></tr>
+              <tr><td>Реплицируемых ресурсов до 100; RPO от 5 мин до 2 часов</td><td>Сколько ресурсов и как часто копировать</td><td><a href="17-infrastructure.html">17</a></td><td>RPO банка 15 мин лежит внутри диапазона</td></tr>
+              <tr><td>Снапшотов 32 000 на систему, 16 на ресурс; до 10 ресурсов в группе</td><td>Снапшоты Redirect-on-Write; группа — ресурсы, снапшоты которых делаются вместе с сохранением порядка записи (слайд 30)</td><td><a href="15-pools-thin.html">15</a></td><td>При ежедневном снапшоте глубина отката — 16 дней</td></tr>
+              <tr><td>Тонкие (с косвенной адресацией) пулы и ресурсы</td><td>Место выделяется при записи, блоки находятся через карту</td><td><a href="15-pools-thin.html">15</a></td><td>Хостам можно отдать больше, чем записано; за заполнением пула нужно следить</td></tr>
+              <tr><td>TRIM/UNMAP: от 64 КБ до 10 ГБ за операцию</td><td>Хост возвращает пулу место удалённых данных</td><td><a href="15-pools-thin.html">15</a></td><td>Без UNMAP удалённое на хосте продолжает занимать пул</td></tr>
+              <tr><td>Онлайн-компрессия, гранулярность включения — 1 ресурс; до 2000 ресурсов с компрессией</td><td>Сжатие на пути записи, включается для каждого ресурса</td><td><a href="15-pools-thin.html">15</a></td><td>Экономия ёмкости зависит от данных; лицензируется отдельно</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Остальные программные возможности</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Строка даташита</th><th>Что это</th><th>Глава</th><th>Что важно пользователю</th></tr></thead>
+            <tbody>
+              <tr><td>Параллельная запись на все накопители для максимизации пропускной способности</td><td>Слив кэша распределяется по всем накопителям пула</td><td><a href="13-io-path.html">13</a></td><td>Ни один накопитель не становится узким местом записи</td></tr>
+              <tr><td>Расширение пула «на ходу» от 1 диска и автоматическая балансировка</td><td>Добавление накопителей с переносом данных на них</td><td><a href="15-pools-thin.html">15</a></td><td>Ёмкость растёт без остановки; это балансировка данных, а не запросов</td></tr>
+              <tr><td>Распределённое резервное пространство вместо выделенных резервных дисков; отсутствие привязки логических разделов к дискам</td><td>Резерв и данные разбросаны по всем накопителям</td><td><a href="14-data-protection.html">14</a>, <a href="15-pools-thin.html">15</a></td><td>Ребилд пишет во все накопители сразу и идёт быстрее</td></tr>
+              <tr><td>Quality of Service для блочного доступа на уровне ресурсов</td><td>Ограничения производительности для отдельных ресурсов</td><td><a href="17-infrastructure.html">17</a></td><td>Тестовая среда не отнимает IOPS у базы процессинга</td></tr>
+              <tr><td>MultiPath; отображение сессий от инициатора до портов контроллеров</td><td>Несколько путей и их видимость в интерфейсе СХД</td><td><a href="12-access-protocols.html">12</a></td><td>Видно, все ли пути сервера живы</td></tr>
+              <tr><td>Защита на основе кодов Рида — Соломона; защита от отказа до 8 накопителей в одном пуле; проверка целостности в фоновом режиме</td><td>T-RAID как erasure coding</td><td><a href="14-data-protection.html">14</a></td><td>8 отказов переживает только схема 8+8 с половиной ёмкости под данные</td></tr>
+              <tr><td>Обновление встроенного ПО «без прерывания доступа к данным и управлению СХД»</td><td>Двухконтроллерные СХД обычно обновляют по одному контроллеру, передавая работу второму через failover</td><td><a href="16-failures-recovery.html">16</a></td><td>Окно простоя для обновления не нужно</td></tr>
+              <tr><td>Лицензионная политика: компрессия по сэкономленной ёмкости или на всю систему</td><td>Что покупается сверх базовой поставки</td><td><a href="15-pools-thin.html">15</a></td><td>Стоимость компрессии зависит от того, сколько она экономит</td></tr>
+              <tr><td>Мониторинг: загрузка, время отклика, IOPS, bandwidth; отчёты по 20+ параметрам за период до 1 года</td><td>Встроенные графики производительности</td><td><a href="01-storage-basics.html">1</a></td><td>Задержку и IOPS банк видит в самой СХД, без отдельного ПО</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Шасси и полка расширения</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Строка даташита</th><th>Что это</th><th>Глава</th><th>Что важно пользователю</th></tr></thead>
+            <tbody>
+              <tr><td>Порты ввода-вывода: Ethernet 10/25 и 100 Гб/с; FC 16, 32, 64 Гб/с</td><td>Какие карты frontend можно поставить</td><td><a href="07-network-cards.html">7</a></td><td>Выбор между FC и Ethernet делается под сеть хостов</td></tr>
+              <tr><td>Интеллектуальный дисковый модуль S24N¹: 2U, 24 NVMe SSD, 2 × 200 Гб/с RoCE, 2 × 2000 Вт</td><td>Полка расширения со своими контроллерами; планируется</td><td><a href="02-afa-tour.html">2</a>, <a href="07-network-cards.html">7</a></td><td>Рост до 72 накопителей — в будущей версии, при планировании закупки на неё не рассчитывают</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>В даташите скорости портов записаны как «Гб/с»: FC 16/32/64 Гб/с, Ethernet 100 Гб/с, RDMA 200 Гб/с. Здесь это гигабиты в секунду, то есть Гбит/с из главы 1, а не гигабайты. Порт 32 Гбит/с переносит около 3,2 ГБ/с данных в каждую сторону (<a href="07-network-cards.html">глава 7</a>), и путать эти единицы — значит ошибиться в восемь раз. Числа доступности вида 99,999 % в даташите нет: там сказано, что за счёт резервирования всех компонентов отсутствует единая точка отказа, а итоговую доступность банк проверяет своими регламентами.</p>
+        </div>
+
+        <h2>Как разговаривать с командой</h2>
+        <p>На созвоне термины звучат не определениями, а жалобами и статусами. Чтобы понять фразу, достаточно двух вопросов: к какому звену пути она относится и какую из пяти величин главы 1 это звено задевает. Таблица собирает частые случаи.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Что говорят</th><th>Звено пути</th><th>Что это значит для пользователя</th><th>Глава</th></tr></thead>
+            <tbody>
+              <tr><td>«Слив кэша тормозит», «не успевает слив»</td><td>Шаги 12–15</td><td>Накопители принимают меньше, чем пишут хосты, и кэш заполняется. Пока место есть, банк этого не видит; когда кэш полон, подтверждения идут со скоростью слива и задержка записи растёт</td><td><a href="13-io-path.html">13</a></td></tr>
+              <tr><td>«Мало попаданий в кэш»</td><td>Чтение, шаг 9</td><td>Чтения идут на накопители: каждая операция платит десятки микросекунд и очередь накопителя</td><td><a href="04-memory-cache.html">4</a>, <a href="13-io-path.html">13</a></td></tr>
+              <tr><td>«Растёт очередь», «высокий queue depth»</td><td>Шаг 8 или накопители</td><td>Операций внутри больше, чем успевают исполнители; при тех же IOPS растёт задержка</td><td><a href="13-io-path.html">13</a></td></tr>
+              <tr><td>«Поехала рассадка ядер», «ходим через UPI»</td><td>Шаг 8</td><td>Ядра ждут друг друга или берут данные из памяти соседнего процессора; IOPS упираются раньше, задержка выше</td><td><a href="03-cpu.html">3</a>, <a href="13-io-path.html">13</a></td></tr>
+              <tr><td>«Интерконнект загружен»</td><td>Шаг 10</td><td>Если система копирует каждую запись в соседний контроллер, запись дольше ждёт этой копии и задержка записи растёт</td><td><a href="10-dual-controllers.html">10</a></td></tr>
+              <tr><td>«Контроллер ушёл, прошёл failover»</td><td>Шаги 3 и 6–11</td><td>Пауза ввода-вывода, пока multipath переключает пути; дальше скорость по выбранному режиму производительности</td><td><a href="10-dual-controllers.html">10</a>, <a href="16-failures-recovery.html">16</a></td></tr>
+              <tr><td>«Пул деградирован, идёт ребилд»</td><td>Шаги 13–15</td><td>Данные доступны, но до конца ребилда схема 14+2 переносит только один отказ</td><td><a href="14-data-protection.html">14</a>, <a href="16-failures-recovery.html">16</a></td></tr>
+              <tr><td>«Хост не шлёт UNMAP»</td><td>Шаг 12, карта адресов</td><td>Удалённые на хосте данные продолжают занимать тонкий пул, свободная ёмкость тает</td><td><a href="15-pools-thin.html">15</a></td></tr>
+              <tr><td>«Репликация не укладывается в RPO»</td><td>Вне пути записи: копия на вторую площадку</td><td>При аварии площадки потеряется больше последних записей, чем обещано</td><td><a href="17-infrastructure.html">17</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Отдельно стоят слова внутреннего жаргона YADRO, которых нет в открытых материалах: <code>manbat</code>, <code>manfab</code>, <code>RQ balancer</code>, а также командные значения «рассадки ядер», «слива кэша» и «рекавери». Каждое из них — внутреннее название команды; точное значение уточните у коллег. У трёх последних в курсе описан общий механизм: рассадка ядер и слив кэша — в <a href="13-io-path.html">главе 13</a>, рекавери после аварийного выключения — в <a href="16-failures-recovery.html">главе 16</a>; <code>RQ balancer</code>, вероятно, относится к распределению запросов между исполнителями из той же главы 13. Но в команде эти слова могут означать конкретную схему или процедуру в программе TATLIN.OS, и равенства с общим механизмом курс не утверждает. Для <code>manbat</code> и <code>manfab</code> расшифровок в открытых материалах нет, и угадывать их по буквам не стоит. Рабочий приём для любого такого слова один: спросить, к какому звену пути оно относится — питанию, сети, контроллеру, кэшу или накопителям, — и открыть главу этого звена по схеме в начале этой главы.</p>
+
+        <h2>Карточка инсталляции целиком</h2>
+        <p>Карточка банка росла с первой главы, в последний раз в главе 17 в неё вошли тестовая среда и репликация. В этой главе в ней появились две последние строки — профиль нагрузки и путь транзакции, и ниже она приведена целиком, со ссылкой на главу у каждого параметра.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Ёмкость (<a href="01-storage-basics.html">1</a>)</td><td>20 ТБ под базу процессинга</td><td>Вся база помещается на одну систему</td></tr>
+              <tr><td>IOPS (<a href="01-storage-basics.html">1</a>)</td><td>200 000 операций/с, операции по 8 КБ</td><td>Столько операций хранилище должно выполнять в час пик платежей</td></tr>
+              <tr><td>Пропускная способность (<a href="01-storage-basics.html">1</a>)</td><td>1,6 ГБ/с (200 000 × 8 КБ)</td><td>Следствие требования по IOPS; по сети не меньше 12,8 Гбит/с</td></tr>
+              <tr><td>Задержка (<a href="01-storage-basics.html">1</a>)</td><td>Меньше 1 мс на операцию</td><td>Время ответа хранилища почти не заметно на фоне платежа</td></tr>
+              <tr><td>Доступность (<a href="01-storage-basics.html">1</a>)</td><td>99,999 % (около 5 минут простоя в год)</td><td>Процессинг карт практически не останавливается</td></tr>
+              <tr><td>Шасси (<a href="02-afa-tour.html">2</a>)</td><td>2U; 482,4 × 88 × 901,6 мм; 43–51,5 кг</td><td>Два юнита; стойка глубиной от 1000 мм</td></tr>
+              <tr><td>Контроллеры хранения (<a href="02-afa-tour.html">2</a>)</td><td>2, друг над другом, нижний перевёрнут</td><td>Два компьютера обслуживают запросы серверов БД; по презентации все накопители доступны обоим контроллерам</td></tr>
+              <tr><td>Отсеки для накопителей (<a href="02-afa-tour.html">2</a>)</td><td>24, размер 2,5 дюйма, с лицевой стороны</td><td>От 12 до 24 накопителей в одном шасси</td></tr>
+              <tr><td>Батарейные модули (<a href="02-afa-tour.html">2</a>, <a href="09-power.html">9</a>)</td><td>2, каждый держит весь кэш (1 ТБ DDR5)</td><td>Подтверждённые записи переживают пропадание питания; отказ одной батареи не снижает скорость</td></tr>
+              <tr><td>Порт управления (<a href="02-afa-tour.html">2</a>, <a href="07-network-cards.html">7</a>)</td><td>2 × 1 Гбит/с, RJ45, отдельная сеть управления</td><td>Администрирование и мониторинг не отнимают пропускную способность у данных</td></tr>
+              <tr><td>Процессоры (<a href="03-cpu.html">3</a>)</td><td>2 × Intel Xeon 5-го поколения на контроллер, 4 на систему</td><td>Много ядер обрабатывают мелкие записи параллельно; от этого зависят IOPS</td></tr>
+              <tr><td>Аппаратные ускорители (<a href="03-cpu.html">3</a>)</td><td>Intel QAT в процессорах, компрессия LZ4 вместе с ядрами</td><td>Сжатие экономит место и по заявлению YADRO мало влияет на производительность</td></tr>
+              <tr><td>Кэш-память (<a href="04-memory-cache.html">4</a>)</td><td>1 ТБ DDR5 ECC RAM на систему, защищена батареями</td><td>Записи по 8 КБ подтверждаются из памяти; часто читаемые данные отдаются без накопителей</td></tr>
+              <tr><td>Шина внутри контроллера (<a href="05-pcie.html">5</a>)</td><td>PCIe Gen5</td><td>32 GT/s на линию, ≈3,94 ГБ/с в каждую сторону</td></tr>
+              <tr><td>Слоты для адаптеров ввода-вывода (<a href="05-pcie.html">5</a>, <a href="06-card-form-factors.html">6</a>)</td><td>5 на контроллер, PCIe Gen5 x16; один зарезервирован под полки S24N (планируются)</td><td>≈63 ГБ/с в каждую сторону на слот</td></tr>
+              <tr><td>Формфакторы карт (<a href="06-card-form-factors.html">6</a>)</td><td>OCP NIC 3.0 и PCIe: SLOT 0–2 и SLOT 3–4</td><td>Запасные карты заказываются под формфактор конкретного слота</td></tr>
+              <tr><td>Frontend FC (<a href="07-network-cards.html">7</a>)</td><td>Fibre Channel 32 Гбит/с, карты FC в обоих контроллерах</td><td>Серверы БД работают в отдельной сети хранения без потерь; ≈3,2 ГБ/с в каждую сторону на порт</td></tr>
+              <tr><td>Frontend Ethernet (<a href="07-network-cards.html">7</a>)</td><td>Ethernet 25 Гбит/с, iSCSI для репликации и тестовой среды</td><td>Репликация и тестовая среда не делят сеть с базой процессинга</td></tr>
+              <tr><td>Backend (<a href="07-network-cards.html">7</a>)</td><td>RoCE 2 × 200 Гбит/с к полкам S24N (планируется, v5.0)</td><td>Пока не используется: базе хватает 24 отсеков шасси</td></tr>
+              <tr><td>Накопители (<a href="08-drives.html">8</a>)</td><td>24 × NVMe SSD U.2, 3,84 ТБ, 1 DWPD</td><td>92,16 ТБ на накопителях; все 24 вместе выдерживают 92,16 ТБ записи в сутки</td></tr>
+              <tr><td>Подключение накопителей (<a href="08-drives.html">8</a>)</td><td>NVMe по PCIe Gen4/Gen5 через бэкплейн, горячая замена</td><td>Задержка накопителя — десятки микросекунд; замена спереди</td></tr>
+              <tr><td>Блоки питания (<a href="09-power.html">9</a>)</td><td>2 × CRPS 3200 Вт, 1+1, КПД 94 %</td><td>Один блок покрывает максимум потребления шасси (3050 Вт); замена на ходу</td></tr>
+              <tr><td>Режим работы контроллеров (<a href="10-dual-controllers.html">10</a>)</td><td>Symmetric Active-Active, без привязки ресурса к контроллеру</td><td>Оба контроллера обслуживают базу одновременно и одинаково быстро</td></tr>
+              <tr><td>Интерконнект (<a href="10-dual-controllers.html">10</a>)</td><td>RDMA 200 Гбит/с внутри шасси</td><td>Контроллеры связаны без внешних кабелей; если каждая запись копируется в соседний контроллер, 200 000 записей по 8 КБ загрузили бы канал примерно на 6,4 %</td></tr>
+              <tr><td>Кэш записи (<a href="10-dual-controllers.html">10</a>)</td><td>Зеркалирован в оба контроллера (общий принцип двухконтроллерных СХД; в материалах YADRO не описан)</td><td>По общему принципу отказ контроллера не теряет подтверждённые записи; как это устроено в TATLIN.AFA, уточняют у YADRO</td></tr>
+              <tr><td>Вид доступа и ресурс (<a href="11-block-file-access.html">11</a>)</td><td>Блочный; 1 ресурс (том) 20 ТБ</td><td>Сервер БД видит свой накопитель на 20 ТБ и сам создаёт на нём файловую систему</td></tr>
+              <tr><td>Протокол доступа серверов БД (<a href="12-access-protocols.html">12</a>)</td><td>FCP поверх Fibre Channel 32 Гбит/с</td><td>В тесте YADRO FC даёт 330,9 тыс. IOPS записи по 8 КБ при 0,5 мс</td></tr>
+              <tr><td>Хост-группа и маппинг (<a href="12-access-protocols.html">12</a>)</td><td>db-proc: <code>db-proc-01</code> и <code>db-proc-02</code>; ресурс 20 ТБ → db-proc</td><td>Основной и резервный серверы видят один том, другие хосты — нет</td></tr>
+              <tr><td>Multipath (<a href="12-access-protocols.html">12</a>)</td><td>4 пути на сервер: 2 порта HBA × 2 контроллера, fabric A и fabric B</td><td>Отказ HBA, кабеля, коммутатора или контроллера не останавливает доступ</td></tr>
+              <tr><td>Путь записи (<a href="13-io-path.html">13</a>)</td><td>Подтверждение из кэша (по общему принципу — после копии во второй контроллер), на накопители позже, при сливе кэша</td><td>В задержку входят сеть, очереди, ядро, память и копия, а не работа накопителей</td></tr>
+              <tr><td>Защита данных (<a href="14-data-protection.html">14</a>)</td><td>T-RAID 14+2 на 24 накопителях, распределённый резерв</td><td>Переживает отказ любых двух накопителей; ребилд не ждёт замены</td></tr>
+              <tr><td>Пул (<a href="15-pools-thin.html">15</a>)</td><td>1 пул на 24 накопителя; сырая ёмкость 92,16 ТБ, под данные 76,8 ТБ</td><td>Требование в 20 ТБ закрыто почти с четырёхкратным запасом до компрессии</td></tr>
+              <tr><td>Ресурс (<a href="15-pools-thin.html">15</a>)</td><td>Тонкий ресурс 20 ТБ, компрессия LZ4 включена</td><td>Пул тратит только записанное и сжатое; на хосте нужен регулярный TRIM/UNMAP</td></tr>
+              <tr><td>Снапшоты (<a href="15-pools-thin.html">15</a>)</td><td>Ежедневный снапшот, не больше 16 на ресурс</td><td>Откат базы на любой из последних 16 дней</td></tr>
+              <tr><td>Регламент: отказ накопителя (<a href="16-failures-recovery.html">16</a>)</td><td>Деградированный режим, ребилд в распределённый резерв, замена по уведомлению</td><td>База работает; до конца ребилда в запасе ещё один отказ</td></tr>
+              <tr><td>Регламент: отказ контроллера (<a href="16-failures-recovery.html">16</a>)</td><td>Failover, замена, failback; обновление ПО — «без прерывания доступа к данным и управлению СХД» (даташит), по общему принципу — по одному контроллеру</td><td>Пауза ввода-вывода, пока multipath переключает пути; длительность проверяется тестовым отказом</td></tr>
+              <tr><td>Регламент: питание (<a href="16-failures-recovery.html">16</a>)</td><td>Один блок или линия — без изменений; полная потеря — кэш на батареях, затем рекавери; выключение для работ — graceful shutdown</td><td>Подтверждённые транзакции не теряются</td></tr>
+              <tr><td>Режим производительности (<a href="16-failures-recovery.html">16</a>)</td><td>Гарантированная производительность</td><td>Требуемая производительность сохраняется при потере одного контроллера (по внутренним тестам YADRO); в сбалансированном режиме грубая оценка давала бы около 165 000 IOPS — ниже требования</td></tr>
+              <tr><td>Тестовая среда (<a href="17-infrastructure.html">17</a>)</td><td>VMware vSphere; клон ресурса базы, обновляемый через Refresh из свежего снапшота; iSCSI по Ethernet 25 Гбит/с; QoS на ресурсы тестовой среды</td><td>Тесты идут на свежей копии без копирования 20 ТБ и не отнимают производительность у базы процессинга</td></tr>
+              <tr><td>Репликация (<a href="17-infrastructure.html">17</a>)</td><td>Асинхронная, на вторую СХД TATLIN на резервной площадке, по iSCSI через Ethernet 25 Гбит/с</td><td>Данные переживают потерю основной площадки; задержка транзакций не зависит от расстояния</td></tr>
+              <tr><td>RPO (<a href="17-infrastructure.html">17</a>)</td><td>15 мин (допустимо 5 мин – 2 ч)</td><td>При потере площадки под риском не больше примерно 15 минут транзакций</td></tr>
+              <tr><td>RTO (<a href="17-infrastructure.html">17</a>)</td><td>По регламенту банка; в карточке — 30 мин как пример</td><td>Столько допустимо ждать, пока база заработает на второй площадке; проверяется учениями всей цепочки</td></tr>
+              <tr><td>Разворот (<a href="17-infrastructure.html">17</a>)</td><td>Плановый — для учений и работ; внеплановый — при потере основной площадки</td><td>Работа переносится на вторую площадку; время простоя проверяется учениями</td></tr>
+              <tr><td>Профиль нагрузки</td><td>8 КБ, случайный доступ, в основном запись, около 200 операций одновременно</td><td>Цифры YADRO сравниваются с замером на этом профиле: слайд 46, FC 330 900 IOPS при 0,5 мс</td></tr>
+              <tr><td>Путь транзакции</td><td>15 шагов от СУБД до NAND; ответ хосту на шаге 11, из кэша</td><td>Задержку определяют шаги 1–11; накопители влияют на неё через переполнение кэша и промахи при чтении</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="images/afa-front-iso.jpg" alt="Шасси TATLIN.AFA спереди под углом: корпус 2U с декоративной панелью, слева индикаторы, справа надпись TATLIN.AFA" loading="lazy">
+            <figcaption>На что смотреть: за этой панелью стоят 24 накопителя из шагов 14–15 — всё, что пишет слив кэша. С лицевой стороны их меняют, не выдвигая шасси.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 19</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="images/afa-rear-iso.jpg" alt="Шасси TATLIN.AFA сзади под углом: слева два блока питания, справа два контроллера друг над другом с оранжевыми ручками и картами в слотах" loading="lazy">
+            <figcaption>На что смотреть: справа — два контроллера с картами frontend, через которые входят шаги 6–11, слева — два блока питания. Интерконнект для шага 10 снаружи не виден: он проходит внутри шасси.
+              <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 19</span></figcaption>
+          </figure>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Одна запись 8 КБ проходит пятнадцать звеньев, но банк ждёт только первые одиннадцать: от СУБД через файловую систему, multipath, HBA, FC-сеть, карту FC, PCIe и ядро до кэш-памяти и, по общему принципу, копии во втором контроллере. Накопители, T-RAID и компрессия работают после ответа, при сливе кэша, и попадают в задержку только тогда, когда кэш переполнен или чтение промахнулось мимо кэша. Поэтому почти любой разговор о задержке сводится к очередям, ядрам, кэшу и сети, а разговор о накопителях — к ёмкости, ресурсу записи и скорости слива.</p>
+        <p>Даташит теперь читается как оглавление курса: у каждой строки есть глава и следствие для пользователя, а у каждой цифры — условия, без которых она ничего не говорит. Для банка ближайший замер — запись 8 КБ по FC, 330 900 IOPS при 0,5 мс — в штатном режиме закрывает требование в 200 000 IOPS с запасом. После отказа контроллера такого запаса может не остаться, поэтому банк выбрал гарантированный режим и проверяет его тестовым отказом на своём профиле. Фразы с созвонов переводятся в звено пути и в одну из пяти величин главы 1, а внутренние названия команды — в общий механизм из курса с уточнением у коллег.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">После курса следующий шаг — продуктовое обучение YADRO: курс «Архитектура и возможности TATLIN.AFA» требует базовых знаний о работе СХД, которые дал этот курс, а программу и условия запрашивают у YADRO (слайд 58). Интерфейс администрирования с состоянием компонентов можно посмотреть в <a href="https://product-tour-tu.yadro.com/afa/">продуктовом туре TATLIN.AFA</a> на сайте YADRO (слайд 52). Общие технологии хранения глубже разбирает образовательная библиотека SNIA: доклады, видео, учебные материалы и white papers по протоколам, флеш-памяти и защите данных. Чтобы вернуться к курсу перед созвоном, достаточно <a href="91-cheatsheet.html">шпаргалки</a>, а незнакомое слово ищется в <a href="90-glossary.html">глоссарии</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> (02.11.2026) — все шесть страниц: ключевые характеристики и сноски 1–4 (с. 1), общие характеристики (с. 2), лимиты и репликация (с. 3–4), снапшоты, оптимизация хранения и остальные программные возможности (с. 4–5), шасси и модуль S24N (с. 5–6).</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 13: профиль для 2 000 000 IOPS (100/0, 100 % случайная, блок 4К); слайд 28: режимы производительности; слайд 30: группа ресурсов для снапшотов; слайд 46: IOPS при 0,5 мс на записи 8 КБ по четырём протоколам; слайд 48: производительность по профилям приложений; слайды 52, 58, 63: продуктовый тур, курс «Архитектура и возможности TATLIN.AFA», тесты на своей площадке.</li>
+          <li><a href="https://product-tour-tu.yadro.com/afa/">Продуктовый тур TATLIN.AFA</a> — интерактивный обзор интерфейса администрирования и состояния компонентов.</li>
+          <li><a href="https://fio.readthedocs.io/en/latest/fio_doc.html">fio — Flexible I/O Tester, документация</a> — параметры профиля нагрузки: <code>readwrite</code> (последовательный и случайный доступ), <code>blocksize</code>, <code>rwmixread</code>, <code>iodepth</code>.</li>
+          <li><a href="https://web.archive.org/web/20260608140057/https://www.snia.org/educational-library">SNIA Educational Library</a> (архивная копия от 08.06.2026) — библиотека докладов, видео, учебных материалов и white papers SNIA.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+window.COURSE = {"slug": "storage-tatlin-afa", "title": "Как устроена СХД: от железа до софта на примере TATLIN.AFA", "theme": "swiss", "format": "crash", "voice": "textbook", "externalImages": true,
+"front": [{"id": "00-preface", "title": "Предисловие"}],
+"back": [{"id": "90-glossary", "title": "Глоссарий"}, {"id": "91-cheatsheet", "title": "Шпаргалка"}],
+"lessons": [
+{"id": "01-storage-basics", "title": "Что такое СХД и зачем она бизнесу", "outcome": "Объяснить, чем СХД отличается от сервера с дисками, и назвать пять величин, которые она даёт пользователю", "minutes": 15},
+{"id": "02-afa-tour", "title": "TATLIN.AFA снаружи: экскурсия по шасси", "outcome": "Найти на фото шасси контроллеры, отсеки, блоки питания, батареи и порты", "minutes": 15},
+{"id": "03-cpu", "title": "Процессор: мозг контроллера", "outcome": "Объяснить, что такое ядра, сокеты, NUMA и ускорители и что от них зависит в СХД", "minutes": 15},
+{"id": "04-memory-cache", "title": "Оперативная память и кэш", "outcome": "Объяснить, зачем СХД терабайт DDR5 и почему кэш ускоряет запись и чтение", "minutes": 15},
+{"id": "05-pcie", "title": "PCIe: дороги внутри контроллера", "outcome": "Прочитать запись «PCIe Gen5 x16» и оценить, сколько данных проходит по слоту", "minutes": 15},
+{"id": "06-card-form-factors", "title": "Карты расширения и их формфакторы", "outcome": "Отличить полновысотную PCIe-карту от низкопрофильной и от OCP NIC 3.0 и понять, зачем их столько", "minutes": 15},
+{"id": "07-network-cards", "title": "Сетевые карты: frontend, backend, управление", "outcome": "Различать Ethernet NIC, FC HBA и RoCE-карту, трансиверы SFP/QSFP и назначение портов", "minutes": 20},
+{"id": "08-drives", "title": "Накопители: от HDD до NVMe", "outcome": "Различать HDD/SSD, SATA/SAS/NVMe, U.2/U.3/M.2/EDSFF и читать DWPD", "minutes": 20},
+{"id": "09-power", "title": "Питание и защита от его потери", "outcome": "Объяснить, зачем два блока питания и батареи и что такое CRPS и CRU", "minutes": 15},
+{"id": "10-dual-controllers", "title": "Два контроллера: отказоустойчивость", "outcome": "Объяснить Symmetric Active-Active, зеркалирование кэша и failover", "minutes": 15},
+{"id": "11-block-file-access", "title": "Блочный и файловый доступ", "outcome": "Различать блочный и файловый доступ и понимать, что такое том, LUN и ресурс", "minutes": 15},
+{"id": "12-access-protocols", "title": "SCSI и протоколы доступа", "outcome": "Объяснить SCSI, инициатор и таргет, FC, iSCSI, NVMe-oF и multipath", "minutes": 20},
+{"id": "13-io-path", "title": "Путь запроса внутри СХД", "outcome": "Проследить запись от порта до накопителя: очереди, кэш, подтверждение, слив кэша, рассадка ядер", "minutes": 18},
+{"id": "14-data-protection", "title": "Схемы защиты: RAID, erasure coding, T-RAID", "outcome": "Объяснить, что значит 14+2, как идёт ребилд и зачем распределённый резерв", "minutes": 20},
+{"id": "15-pools-thin", "title": "Пул, тонкие ресурсы и косвенная адресация", "outcome": "Объяснить пул, тонкий ресурс, косвенную адресацию, UNMAP, компрессию и снапшоты", "minutes": 20},
+{"id": "16-failures-recovery", "title": "Отказы, graceful shutdown и рекавери", "outcome": "Рассказать, что делает СХД при отказе диска, контроллера и питания", "minutes": 20},
+{"id": "17-infrastructure", "title": "СХД в инфраструктуре: виртуализация и репликация", "outcome": "Объяснить, как СХД работает с гипервизорами и Kubernetes и что такое RPO", "minutes": 20},
+{"id": "18-synthesis", "title": "Синтез: путь записи и чтение даташита", "outcome": "Пройти путь одной транзакции через все компоненты и прочитать даташит TATLIN.AFA", "minutes": 20}
+]};

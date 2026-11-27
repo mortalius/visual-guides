@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Как читать этот курс — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="00-preface">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Предисловие</p>
+          <h1>Как читать этот курс</h1>
+        </header>
+
+        <h2>Для кого этот курс</h2>
+        <p>Курс написан для менеджера проекта, который каждый день слышит на созвонах команды СХД слова вроде «слив кэша», «ребилд», «failover», «14+2» и «NVMe/RoCE» и хочет привязать их к понятной картине. Технического образования в ИТ он не предполагает. После курса вы сможете сказать, из чего состоит система хранения данных, что делает каждый её компонент и на какую из пяти величин, которые чувствует пользователь, он влияет: ёмкость, IOPS, пропускную способность, задержку или доступность. Глубина софта — «понимаю, о чём говорят и почему это важно», без устройства внутренних структур данных.</p>
+
+        <h2>Что нужно знать заранее</h2>
+        <p>Достаточно бытового знакомства с компьютером: что такое файл и папка, программа, сервер, сеть, интернет и база данных. Всё остальное, от бита и байта до кода Рида — Соломона, объясняется в главах по мере появления.</p>
+
+        <h2>Как устроена книга</h2>
+        <p>Восемнадцать глав идут от железа к софту и читаются по порядку: каждая опирается только на предыдущие. Глава начинается разделами «Зачем эта глава» и «Что нужно помнить» (короткое напоминание о понятиях из прошлых глав со ссылками), а заканчивается «Итогами главы», мостом «Что дальше» и источниками. Кода и упражнений в курсе нет: вместо них схемы, фотографии и таблицы.</p>
+        <p>Через все главы проходит один пример. Банк ставит TATLIN.AFA под базу процессинга банковских карт: серверы <code>db-proc-01</code> и <code>db-proc-02</code>, 20 ТБ, 200 000 IOPS на операциях по 8 КБ, задержка меньше 1 мс, доступность 99,999 %. Каждая глава добавляет свои строки в <em>карточку инсталляции</em>, а в главе 18 карточка приведена целиком.</p>
+        <p>Продукт-пример — YADRO TATLIN.AFA, а факты о нём взяты из даташита v3.8 и презентации YADRO. То, чего YADRO публично не описывает (например, зеркалирование кэша и порядок обновления по контроллерам), подано как общий принцип двухконтроллерных СХД и так и помечено. Внутренние слова команды, которых нет в открытых материалах, собраны в конце <a href="90-glossary.html">глоссария</a>; их точное значение уточняют у коллег. Для повторения перед созвоном есть <a href="91-cheatsheet.html">шпаргалка</a>.</p>
+
+        <h2>Карта глав</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Глава</th><th>О чём</th></tr></thead>
+            <tbody>
+              <tr><td><a href="01-storage-basics.html">1. Что такое СХД</a></td><td>Зачем бизнесу отдельная система хранения и пять величин, которые она даёт пользователю</td></tr>
+              <tr><td><a href="02-afa-tour.html">2. Экскурсия по шасси</a></td><td>Контроллеры, отсеки, блоки питания, батареи и порты TATLIN.AFA на фото</td></tr>
+              <tr><td><a href="03-cpu.html">3. Процессор</a></td><td>Ядра, сокеты, NUMA и ускорители и что от них зависит в СХД</td></tr>
+              <tr><td><a href="04-memory-cache.html">4. Память и кэш</a></td><td>Зачем СХД терабайт DDR5 и как кэш ускоряет запись и чтение</td></tr>
+              <tr><td><a href="05-pcie.html">5. PCIe</a></td><td>Как читать «PCIe Gen5 x16» и сколько данных проходит по слоту</td></tr>
+              <tr><td><a href="06-card-form-factors.html">6. Карты и формфакторы</a></td><td>Полновысотные, низкопрофильные карты и OCP NIC 3.0</td></tr>
+              <tr><td><a href="07-network-cards.html">7. Сетевые карты</a></td><td>Ethernet, Fibre Channel, RoCE, трансиверы, frontend и backend</td></tr>
+              <tr><td><a href="08-drives.html">8. Накопители</a></td><td>От HDD до NVMe: интерфейсы, формфакторы, DWPD</td></tr>
+              <tr><td><a href="09-power.html">9. Питание</a></td><td>Два блока питания, батареи, CRPS и CRU</td></tr>
+              <tr><td><a href="10-dual-controllers.html">10. Два контроллера</a></td><td>Symmetric Active-Active, зеркалирование кэша и failover</td></tr>
+              <tr><td><a href="11-block-file-access.html">11. Блочный и файловый доступ</a></td><td>Блок, файловая система, том, LUN и ресурс</td></tr>
+              <tr><td><a href="12-access-protocols.html">12. Протоколы доступа</a></td><td>SCSI, FCP, iSCSI, NVMe-oF, хост-группы и multipath</td></tr>
+              <tr><td><a href="13-io-path.html">13. Путь запроса</a></td><td>Очереди, write-back, слив кэша, попадание в кэш, рассадка ядер</td></tr>
+              <tr><td><a href="14-data-protection.html">14. Схемы защиты</a></td><td>RAID, erasure coding, T-RAID 14+2, ребилд и распределённый резерв</td></tr>
+              <tr><td><a href="15-pools-thin.html">15. Пул и тонкие ресурсы</a></td><td>Косвенная адресация, UNMAP, компрессия, снапшоты и клоны</td></tr>
+              <tr><td><a href="16-failures-recovery.html">16. Отказы и рекавери</a></td><td>Что делает СХД при отказе накопителя, контроллера и питания; режимы производительности</td></tr>
+              <tr><td><a href="17-infrastructure.html">17. СХД в инфраструктуре</a></td><td>Виртуализация, Kubernetes, QoS, репликация, RPO и RTO</td></tr>
+              <tr><td><a href="18-synthesis.html">18. Синтез</a></td><td>Путь одной транзакции через все компоненты и даташит строка за строкой</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

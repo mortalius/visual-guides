@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 15. Пул, тонкие ресурсы и косвенная адресация — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="15-pools-thin">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 15 · ~20 мин</p>
+          <h1>Пул, тонкие ресурсы и косвенная адресация</h1>
+          <p class="meta">Предыдущая: <a href="14-data-protection.html">глава 14</a> · Следующая: <a href="16-failures-recovery.html">глава 16</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, что такое пул и куда уходит разница между сырой и полезной ёмкостью;</li>
+              <li>объяснить, чем тонкий ресурс отличается от толстого и чем опасно обещать хостам больше места, чем есть в пуле;</li>
+              <li>описать косвенную адресацию как карту «блок ресурса → место в пуле» и назвать возможности, которые на ней держатся;</li>
+              <li>объяснить, зачем хосту команда TRIM/UNMAP и что значат её пределы в даташите;</li>
+              <li>рассказать, как в TATLIN.AFA устроена компрессия и почему снапшот Redirect-on-Write создаётся мгновенно, а клон — это записываемая копия снапшота.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>В прошлой главе 24 накопителя банка получили защиту T-RAID 14+2 и распределённое резервное пространство: отказ двух накопителей больше не грозит данным. Но сервер <code>db-proc-01</code> видит не накопители и не страйпы, а один ресурс на 20 ТБ. Остаётся вопрос, как этот ресурс связан с защищённой ёмкостью: где именно лежит каждый его блок, почему из 92 ТБ накопителей под данные остаётся меньше и почему ресурс на 20 ТБ сразу после создания почти не занимает места.</p>
+        <p>На созвонах этот слой звучит словами «пул», «тонкий том», «метаданные», «unmap», «снапшот», «клон». Все они держатся на одной идее: СХД хранит карту, которая для каждого блока ресурса говорит, где он лежит на самом деле. Глава объясняет эту карту и всё, что из неё следует для ёмкости и для защиты данных банка.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Хост видит в СХД ресурс (так в TATLIN называется том) — непрерывный ряд пронумерованных блоков, которые он читает и пишет как свой собственный накопитель (<a href="11-block-file-access.html">глава 11</a>). Схема защиты N+M добавляет к каждым N частям данных M частей избыточности, а распределённое резервное пространство заменяет отдельные запасные накопители свободным местом на всех накопителях (<a href="14-data-protection.html">глава 14</a>). Аппаратный ускоритель — блок внутри процессора, который берёт на себя однотипную тяжёлую работу вроде сжатия (<a href="03-cpu.html">глава 3</a>).</p>
+        </div>
+
+        <h2>Пул как общая ёмкость накопителей</h2>
+        <p>Хост не должен знать, на каких накопителях лежат его данные, а администратор не хочет решать это вручную для каждого ресурса. Поэтому накопители сначала объединяют в <strong>пул</strong> — набор накопителей под одной схемой защиты, из общей ёмкости которого нарезаются ресурсы. Пул похож на общий бюджет отдела: деньги не закреплены за конкретными купюрами, их выдают проектам по мере трат.</p>
+        <p>В даташите TATLIN.AFA пул описан строками «Объединение накопителей в единый отказоустойчивый пул хранения» и «Отсутствие привязки логических разделов к конкретным дискам»: ресурс не живёт на «своих» накопителях, его блоки разбросаны по всем накопителям пула. Лимиты такие: в системе до 2 пулов, в пуле до 24 накопителей и до 2000 ресурсов, размер пула и отдельного ресурса — до 650 ТБ. С полками расширения S24N, которые планируются, пулов станет до 8, накопителей в пуле — до 72, а размер пула — до 1,9 ПБ.</p>
+        <p>Пул можно увеличить без остановки: даташит обещает «расширение пула „на ходу“ от 1 диска и автоматическую балансировку для равномерной нагрузки». Здесь балансировка означает перераспределение уже записанных данных на добавленные накопители, чтобы новые накопители несли свою долю операций ввода-вывода; это балансировка данных, а не запросов (<a href="13-io-path.html">глава 13</a>).</p>
+
+        <h3>Сырая и полезная ёмкость</h3>
+        <p><strong>Сырая ёмкость</strong> — суммарная ёмкость всех накопителей, как её указал производитель накопителей; словарь SNIA определяет её как всю адресуемую ёмкость устройств хранения. В даташите TATLIN.AFA та же величина названа двумя словами: «до 720 ТБ сырой емкости» на первой странице и «максимальная неразмеченная емкость 720 ТБ» на второй — это 24 накопителя по 30 ТБ. <strong>Полезная ёмкость</strong> — та часть, которая остаётся для данных хостов после вычета избыточности схемы защиты, резервного пространства и служебных областей; эти же три вычета перечисляет SNIA.</p>
+        <p>Для конфигурации банка этот расчёт уже сделан в <a href="14-data-protection.html">главе 14</a> по слайду 36 презентации: из 24 × 3,84 = 92,16 ТБ сырой ёмкости под данные остаётся 76,8 ТБ, 15,06 ТБ уходят на затраты на защиту и 0,30 ТБ — на служебную ёмкость. Распределённый резерв слайд отдельной строкой не показывает. С точки зрения пула из этого следует простое правило: в разговоре о ёмкости всегда уточняйте, о какой идёт речь. «92 ТБ» и «77 ТБ» описывают одну и ту же коробку, а ресурсы банка нарезаются из второго числа.</p>
+
+        <h2>Карта вместо фиксированного адреса</h2>
+        <p>В самой простой схеме блок номер 1000 ресурса всегда лежит в одном и том же месте накопителей, и это место вычисляется формулой. Такая схема быстрая, но жёсткая: место под весь ресурс приходится занять заранее, а переложить данные, не поменяв адрес, невозможно. Поэтому современные СХД используют <strong>косвенную адресацию</strong> — способ хранения, при котором каждый блок ресурса находит своё физическое место через таблицу соответствия «логический блок → участок в пуле», а не по формуле. Это похоже на каталог файловой системы из <a href="11-block-file-access.html">главы 11</a>, но карта другая: каталог на хосте связывает имена файлов с номерами блоков, а карта СХД — номера блоков ресурса с участками пула, и хост её не видит.</p>
+        <p>Даташит TATLIN.AFA называет это прямо: «Тонкие (с косвенной адресацией) пулы и ресурсы». Хост по-прежнему пишет «блок 2», а СХД смотрит в карту, находит участок пула и выполняет операцию там. Новые данные можно положить в любой свободный участок и просто записать его номер в карту.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:15-pools-thin-1 -->
+<svg viewBox="0 0 960 352" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="15-pools-thin-1-title 15-pools-thin-1-desc" id="d-15-pools-thin-1-root">
+<title id="15-pools-thin-1-title">Косвенная адресация: карта ресурса</title>
+<desc id="15-pools-thin-1-desc">Хост обращается к логическим блокам ресурса; карта в метаданных СХД указывает для каждого блока его участок в пуле, а для незаписанного блока места не выделено.</desc>
+<defs>
+      <style>
+      #d-15-pools-thin-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-15-pools-thin-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-15-pools-thin-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-15-pools-thin-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-15-pools-thin-1-15-pools-thin-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-15-pools-thin-1-15-pools-thin-1-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-15-pools-thin-1-15-pools-thin-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-15-pools-thin-1-15-pools-thin-1-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="32" width="208" height="296" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="36" width="122" height="12" rx="2" fill="#f5f5f5"/>
+<text x="97.2" y="45" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">РЕСУРС · ВИДИТ ХОСТ</text>
+<rect x="712" y="32" width="224" height="296" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="724" y="36" width="122" height="12" rx="2" fill="#f5f5f5"/>
+<text x="785.2" y="45" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ПУЛ · 24 НАКОПИТЕЛЯ</text>
+<path d="M 216,92 H 324" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-1-15-pools-thin-1-arrow)"/>
+<path d="M 216,156 H 324" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-1-15-pools-thin-1-arrow)"/>
+<path d="M 216,220 H 324" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-1-15-pools-thin-1-arrow)"/>
+<path d="M 216,284 H 324" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-15-pools-thin-1-15-pools-thin-1-arrow)"/>
+<path d="M 608,92 H 724" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-1-15-pools-thin-1-arrow)"/>
+<path d="M 608,156 H 724" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-1-15-pools-thin-1-arrow)"/>
+<path d="M 608,220 H 724" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-1-15-pools-thin-1-arrow)"/>
+
+<rect x="40" y="64" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="64" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="48" y="72" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="63.4" y="81" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">БЛОК</text>
+<text x="128.0" y="100.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок 0</text>
+<text x="128.0" y="115.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">записан хостом</text>
+<rect x="40" y="128" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="128" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="48" y="136" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="63.4" y="145" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">БЛОК</text>
+<text x="128.0" y="164.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок 1</text>
+<text x="128.0" y="179.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">записан хостом</text>
+<rect x="40" y="192" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="192" width="176" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="48" y="200" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="63.4" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">БЛОК</text>
+<text x="128.0" y="228.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок 2</text>
+<text x="128.0" y="243.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">записан хостом</text>
+<rect x="40" y="256" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="256" width="176" height="56" rx="6" fill="#f5f5f5" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="48" y="264" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="63.4" y="273" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">БЛОК</text>
+<text x="128.0" y="292.0" fill="#7a8399" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Блок 3</text>
+<text x="128.0" y="307.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ещё не записан</text>
+<rect x="328" y="64" width="280" height="248" rx="6" fill="#f5f5f5"/>
+<rect x="328" y="64" width="280" height="248" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="336" y="72" width="145" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="408.6" y="81" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">МЕТАДАННЫЕ · КАРТА РЕСУРСА</text>
+<text x="468.0" y="196.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle"></text>
+<text x="468" y="96" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 0 → участок 90 031</text>
+<text x="468" y="160" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 1 → участок 15</text>
+<text x="468" y="224" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 2 → участок 7 412</text>
+<text x="468" y="288" fill="#2d3142" font-size="11.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 3 → не выделен</text>
+<rect x="728" y="64" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="728" y="64" width="192" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="736" y="72" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="751.4" y="81" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="824.0" y="100.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок 7 412</text>
+<text x="824.0" y="115.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">данные блока 2</text>
+<rect x="728" y="128" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="728" y="128" width="192" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="736" y="136" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="751.4" y="145" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="824.0" y="164.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок 15</text>
+<text x="824.0" y="179.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">данные блока 1</text>
+<rect x="728" y="192" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="728" y="192" width="192" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="736" y="200" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="751.4" y="209" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="824.0" y="228.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок 90 031</text>
+<text x="824.0" y="243.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">данные блока 0</text>
+<rect x="728" y="256" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="728" y="256" width="192" height="56" rx="6" fill="#f5f5f5" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="736" y="264" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="751.4" y="273" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FREE</text>
+<text x="824.0" y="292.0" fill="#7a8399" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Свободное место</text>
+<text x="824.0" y="307.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">выдаётся при записи</text>
+</svg>
+<!-- /DIAGRAM:15-pools-thin-1 -->
+          </div>
+          <figcaption>Хост обращается к блокам ресурса по порядку, а карта СХД отправляет каждый блок в свой участок пула; для незаписанного блока места нет.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="22,30,212,300"><strong>Ресурс.</strong> То, что видит хост: блоки с номерами по порядку. Где они лежат на накопителях, хост не знает и знать не должен.</li>
+            <li data-box="710,30,228,300"><strong>Пул.</strong> Общая ёмкость 24 накопителей под одной схемой защиты, из которой нарезаются ресурсы. В TATLIN.AFA в пуле до 24 накопителей и до 2000 ресурсов.</li>
+            <li data-box="38,62,180,60"><strong>Блок 0.</strong> Записан хостом, и карта нашла для него участок 90 031: новые данные можно положить в любой свободный участок и записать его номер в карту.</li>
+            <li data-box="38,126,180,60"><strong>Блок 1.</strong> Соседний блок ресурса лежит в участке 15, совсем в другом месте пула. Порядок блоков у хоста и порядок участков в пуле не связаны.</li>
+            <li data-box="38,190,180,60"><strong>Блок 2.</strong> Хост пишет «блок 2», а СХД смотрит в карту, находит участок 7 412 и выполняет операцию там.</li>
+            <li data-box="38,254,180,60"><strong>Блок 3.</strong> Хост в него ещё не писал, поэтому места под него в пуле нет. Так ведёт себя тонкий ресурс: участки выделяются по мере записи.</li>
+            <li data-box="326,62,284,252"><strong>Карта ресурса.</strong> Таблица «логический блок → участок в пуле» — главный пример метаданных. Потеря карты равна потере данных, поэтому её защищают не хуже самих данных и держат в оперативной памяти контроллера.</li>
+            <li data-box="336,274,264,26"><strong>Блок 3 → не выделен.</strong> Строка без участка. Когда хост удаляет данные и посылает TRIM/UNMAP, СХД удаляет строки карты этих блоков, и их участки возвращаются в пул.</li>
+            <li data-box="726,62,196,60"><strong>Участок 7 412.</strong> Физическое место данных блока 2. Переложить их на новый накопитель можно, поправив только эту запись в карте; на этом держатся расширение пула и балансировка.</li>
+            <li data-box="726,126,196,60"><strong>Участок 15.</strong> Данные блока 1. Участки могут хранить куски разного размера, например сжатые компрессией: где лежит каждый, записано в карте.</li>
+            <li data-box="726,190,196,60"><strong>Участок 90 031.</strong> Данные блока 0. Номер участка — внутреннее дело СХД: хост видит только номер блока.</li>
+            <li data-box="726,254,196,60"><strong>Свободное место.</strong> Выдаётся при первой записи в блок. Сумма размеров тонких ресурсов может превышать это место (oversubscription), поэтому следить нужно и за обещанным, и за реально занятым.</li>
+          </ul>
+        </figure>
+
+        <p>Карта даёт СХД свободу, которой нет у фиксированного адреса. Можно не выделять место под блок, пока хост в него не написал. Можно хранить куски данных разного размера: где лежит каждый, записано в карте. Можно сделать так, чтобы две карты указывали на одни и те же участки. И можно переложить данные на новый накопитель, поправив только запись в карте, а адрес для хоста останется прежним; на этом держатся расширение пула и балансировка. Остальные разделы главы разбирают, во что эта свобода превращается.</p>
+
+        <h3>Метаданные тоже нужно защищать</h3>
+        <p>Карта — главный пример <strong>метаданных</strong>, то есть данных о данных; так их определяет и SNIA. Кроме карты ресурсов к метаданным пула относятся сведения о том, какие участки свободны, и другие служебные записи, которые хост никогда не видит.</p>
+        <p>Потеря карты равна потере данных: участки на накопителях целы, но неизвестно, какой из них к какому блоку относится. В документации LVM — менеджера томов Linux, программы, которая нарезает тома из накопителей сервера и тоже умеет тонкие тома, — сказано, что метаданные компактны, поэтому даже небольшое повреждение может привести к значительной потере данных. Отсюда два следствия, общие для систем с косвенной адресацией. Метаданные защищают не хуже самих данных. И карту выгодно держать в оперативной памяти контроллера: каждая операция ввода-вывода начинается с поиска в карте, а обращение к DRAM занимает около 100 нс против десятков микросекунд у SSD (<a href="04-memory-cache.html">глава 4</a>), так что чтение карты с накопителей на каждом запросе заметно прибавило бы к задержке. Так устроены, например, контроллеры IBM FlashSystem 9500: их батареи, по описанию IBM, нужны, чтобы при пропадании питания контроллер успел сохранить свой кэш и метаданные.</p>
+
+        <h2>Тонкий ресурс получает место по мере записи</h2>
+        <p>Когда администратор создаёт ресурс на 20 ТБ, возможны два подхода. В толстом (полностью выделенном) ресурсе все 20 ТБ отнимаются у пула сразу, даже если хост записал только 1 ТБ. <strong>Тонкий ресурс</strong> — ресурс, которому участки пула выделяются только тогда, когда хост действительно пишет данные; SNIA описывает thin provisioning как технологию, которая выделяет тому физическую ёмкость по мере того, как приложения пишут данные, а не всю сразу. Размер тонкого ресурса — это обещание: хост видит 20 ТБ, а пул тратит ровно столько, сколько записано.</p>
+        <p>В TATLIN.AFA пулы и ресурсы только тонкие. Даташит добавляет уточнение «с хранением ненулевых данных»: блок, заполненный нулями, места в пуле не занимает.</p>
+        <p>Тонкие ресурсы позволяют раздать хостам больше места, чем есть в пуле: сумма размеров ресурсов может превышать полезную ёмкость, пока реально записанного меньше. SNIA называет такую ситуацию oversubscription: запрошено больше, чем система может предоставить. Риск понятен: если хосты одновременно начнут заполнять свои ресурсы, пул кончится раньше, чем обещанные размеры. Что тогда видит хост, зависит от системы. В Linux LVM, например, запись при заполненном пуле сначала ставится в очередь на 60 секунд, а затем завершается ошибкой, и файловая система на томе может потребовать ремонта.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Считать свободное место по сумме размеров ресурсов. В пуле на 76,8 ТБ можно создать четыре ресурса по 20 ТБ: каждому хосту обещано 20 ТБ, а вместе обещано 80 ТБ, больше, чем есть. Следить нужно за двумя числами: сколько обещано и сколько в пуле действительно занято.</p>
+        </div>
+
+        <h3>TRIM/UNMAP: как хост возвращает место</h3>
+        <p>Тонкий ресурс растёт при записи, но сам по себе не уменьшается. Когда база данных или файловая система на хосте удаляет файл, она отмечает его блоки свободными только в собственных таблицах; СХД об этом не знает, и карта по-прежнему держит за этими блоками участки пула. <strong>TRIM/UNMAP</strong> — команда, которой хост сообщает накопителю или СХД, что указанные блоки больше не используются и их место можно освободить. В словаре SNIA это одна функция под разными именами: TRIM в протоколе ATA (на нём работают накопители SATA) и UNMAP в SCSI. Получив команду, СХД удаляет соответствующие строки карты, и участки возвращаются в пул.</p>
+        <p>Хост посылает эти команды либо сразу при удалении, либо периодически. В Linux для этого есть утилита <code>fstrim</code>; её документация называет её полезной для SSD и тонко выделенных хранилищ и считает достаточным запуск раз в неделю. В даташите TATLIN.AFA у одной операции UNMAP есть пределы: не меньше 64 КБ и не больше 10 ГБ. Чтобы освободить 1 ТБ, хосту придётся послать не меньше сотни таких команд; делает это операционная система хоста, а не администратор СХД.</p>
+
+        <h2>Компрессия на пути записи</h2>
+        <p><strong>Компрессия</strong> — кодирование данных так, чтобы они занимали меньше места, без потери содержимого; SNIA подчёркивает, что для большинства ИТ-задач годится только lossless-сжатие, после которого исходные данные восстанавливаются точно. В TATLIN.AFA компрессия встроенная, то есть выполняется на пути записи, до того как данные лягут на накопители. Слайд 37 презентации описывает её так:</p>
+        <ul>
+          <li>включается и выключается для отдельного ресурса, а статистика сжатия ведётся по пулу;</li>
+          <li>сжимает новые данные с гранулярностью 4 КБ: включение компрессии на ресурсе не сжимает уже записанное;</li>
+          <li>алгоритм LZ4, обработка гибридная «на QAT-ядрах и CPU».</li>
+        </ul>
+        <p>Компрессия опирается на косвенную адресацию: кусок в 4 КБ после сжатия занимает меньше, и сколько именно, заранее неизвестно, поэтому фиксированный адрес для него не годится. Сжатый кусок кладётся в подходящее свободное место, а карта запоминает, где он лежит. При чтении контроллер находит кусок по карте и распаковывает его.</p>
+        <p>LZ4 выбирают ради скорости, а не ради максимального сжатия. По тестам авторов алгоритма (один поток Core i7-9700K, набор файлов Silesia) LZ4 сжимает данные в 2,1 раза со скоростью 780 МБ/с и распаковывает со скоростью 5060 МБ/с. Это результат на конкретном наборе файлов, а не обещание для базы банка: насколько сожмутся данные, зависит от их содержимого. Часть работы снимает с ядер встроенный ускоритель Intel QAT; «QAT-ядра» в формулировке YADRO — вычислительные блоки ускорителя, а не ядра процессора (<a href="03-cpu.html">глава 3</a>). Поэтому YADRO заявляет, что компрессия «имеет незначительное влияние на производительность» (даташит).</p>
+        <p>Компрессия — лицензируемая функция. Даташит описывает лицензию «по полезной емкости, сэкономленной в результате сжатия» или «на всю систему без ограничения», слайд 37 — как «10 ТБ бесплатно, лицензирование по 1 ТБ сжатых данных или безлимитное сжатие». Дедупликация, то есть хранение одинаковых блоков в одном экземпляре, в TATLIN.AFA в планах развития (слайд 61).</p>
+
+        <h2>Снапшоты и клоны</h2>
+        <p><strong>Снапшот</strong> — копия ресурса на определённый момент времени (в словаре SNIA — point in time copy), которую можно прочитать или к которой можно вернуться; в материалах YADRO он называется «мгновенный снимок». Копировать 20 ТБ при каждом снапшоте было бы долго и дорого. С косвенной адресацией этого и не нужно: в момент создания снапшот ссылается на те же участки, что и ресурс. Данные не копируются, поэтому создание снапшота мгновенное.</p>
+        <p>Интересное начинается, когда хост перезаписывает блок. Старые данные нужны снапшоту, новые — ресурсу, и есть два способа их развести. SNIA описывает их так. При copy on write (CoW) старые данные сначала копируются в новое место для снапшота, а потом новые записываются на старое место: первая после снапшота запись в каждый блок превращается в чтение и две записи. При <strong>Redirect-on-Write</strong> (RoW) — в словаре SNIA pointer remapping — для новых данных выбирается новое место, а указатель в карте ресурса переставляется на него; старые данные остаются на месте и принадлежат снапшоту, ничего не копируется. TATLIN.AFA, по слайду 30 презентации, использует подход RoW для блочных ресурсов.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:15-pools-thin-2 -->
+<svg viewBox="0 0 960 344" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="15-pools-thin-2-title 15-pools-thin-2-desc" id="d-15-pools-thin-2-root">
+<title id="15-pools-thin-2-title">Снапшот Redirect-on-Write: до и после записи</title>
+<desc id="15-pools-thin-2-desc">До записи ресурс и снапшот указывают на одни и те же участки A и B; после перезаписи блока 1 новые данные ложатся в свободный участок C, карта ресурса указывает на C, а снапшот по-прежнему указывает на B, ничего не копируется.</desc>
+<defs>
+      <style>
+      #d-15-pools-thin-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-15-pools-thin-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-15-pools-thin-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-15-pools-thin-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-15-pools-thin-2-15-pools-thin-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-15-pools-thin-2-15-pools-thin-2-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-15-pools-thin-2-15-pools-thin-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-15-pools-thin-2-15-pools-thin-2-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="32" width="448" height="264" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="36" width="66" height="12" rx="2" fill="#f5f5f5"/>
+<text x="69.2" y="45" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ДО ЗАПИСИ</text>
+<rect x="488" y="32" width="448" height="264" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="500" y="36" width="128" height="12" rx="2" fill="#f5f5f5"/>
+<text x="564.0" y="45" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ПОСЛЕ ЗАПИСИ БЛОКА 1</text>
+<path d="M 152,92 H 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow)"/>
+<path d="M 152,164 H 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow)"/>
+<path d="M 344,92 H 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow)"/>
+<path d="M 344,164 H 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow)"/>
+<path d="M 616,92 H 652" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow)"/>
+<path d="M 616,236 H 652" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow-accent)"/>
+<path d="M 808,92 H 772" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow)"/>
+<path d="M 808,164 H 772" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-15-pools-thin-2-15-pools-thin-2-arrow)"/>
+
+<rect x="40" y="64" width="112" height="200" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="64" width="112" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="48" y="72" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="68.6" y="81" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VOLUME</text>
+<text x="96.0" y="172.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ресурс</text>
+<text x="96.0" y="187.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">карта ресурса</text>
+<rect x="344" y="64" width="112" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="344" y="64" width="112" height="128" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="352" y="72" width="52" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="377.8" y="81" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SNAPSHOT</text>
+<text x="400.0" y="136.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Снапшот</text>
+<text x="400.0" y="151.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя карта</text>
+<rect x="192" y="64" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="64" width="112" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="200" y="72" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="215.4" y="81" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="248.0" y="100.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок A</text>
+<text x="248.0" y="115.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 0</text>
+<rect x="192" y="136" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="136" width="112" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="200" y="144" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="215.4" y="153" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="248.0" y="172.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок B</text>
+<text x="248.0" y="187.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 1</text>
+<rect x="192" y="208" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="192" y="208" width="112" height="56" rx="6" fill="#f5f5f5" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="200" y="216" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="215.4" y="225" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FREE</text>
+<text x="248.0" y="244.0" fill="#7a8399" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок C</text>
+<text x="248.0" y="259.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">свободен</text>
+<rect x="504" y="64" width="112" height="200" rx="6" fill="#f5f5f5"/>
+<rect x="504" y="64" width="112" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="512" y="72" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="532.6" y="81" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">VOLUME</text>
+<text x="560.0" y="172.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ресурс</text>
+<text x="560.0" y="187.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">карта ресурса</text>
+<rect x="808" y="64" width="112" height="128" rx="6" fill="#f5f5f5"/>
+<rect x="808" y="64" width="112" height="128" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="816" y="72" width="52" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="841.8" y="81" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SNAPSHOT</text>
+<text x="864.0" y="136.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Снапшот</text>
+<text x="864.0" y="151.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя карта</text>
+<rect x="656" y="64" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="64" width="112" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="664" y="72" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="679.4" y="81" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="712.0" y="100.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок A</text>
+<text x="712.0" y="115.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 0</text>
+<rect x="656" y="136" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="136" width="112" height="56" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="664" y="144" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="679.4" y="153" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">POOL</text>
+<text x="712.0" y="172.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок B</text>
+<text x="712.0" y="187.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 1, старый</text>
+<rect x="656" y="208" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="656" y="208" width="112" height="56" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="664" y="216" width="26" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="676.8" y="225" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NEW</text>
+<text x="712.0" y="244.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Участок C</text>
+<text x="712.0" y="259.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">блок 1, новый</text>
+<text x="480" y="324" fill="#4f5d75" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle" font-style="italic">Новые данные легли в свободный участок, переписана одна строка карты ресурса; старые данные не копировались</text>
+</svg>
+<!-- /DIAGRAM:15-pools-thin-2 -->
+          </div>
+          <figcaption>При Redirect-on-Write перезапись блока 1 идёт в свободный участок C, в карте ресурса меняется одна строка, а участок B со старыми данными остаётся за снапшотом.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="22,30,452,268"><strong>До записи.</strong> Снапшот только что создан: его карта указывает на те же участки A и B, что и карта ресурса. Данные не копировались, поэтому создание мгновенное.</li>
+            <li data-box="486,30,452,268"><strong>После записи блока 1.</strong> Хост перезаписал блок 1. По слайду 30 TATLIN.AFA делает это подходом Redirect-on-Write: новые данные идут на новое место, старые остаются за снапшотом.</li>
+            <li data-box="38,62,116,204"><strong>Ресурс (до).</strong> Карта ресурса ссылается на участок A для блока 0 и на участок B для блока 1.</li>
+            <li data-box="342,62,116,132"><strong>Снапшот (до).</strong> У снапшота своя карта, но строки в ней пока совпадают с картой ресурса. До 16 снапшотов на ресурс, до 32 000 на систему.</li>
+            <li data-box="190,62,116,60"><strong>Участок A (до).</strong> Блок 0, общий для ресурса и снапшота.</li>
+            <li data-box="190,134,116,60"><strong>Участок B (до).</strong> Блок 1, тоже общий: на него смотрят обе карты.</li>
+            <li data-box="190,206,116,60"><strong>Участок C (до).</strong> Свободный участок пула, ни одна карта на него не ссылается.</li>
+            <li data-box="502,62,116,204"><strong>Ресурс (после).</strong> В карте ресурса переписана одна строка: блок 1 теперь указывает на участок C. Для хоста адрес блока не изменился.</li>
+            <li data-box="806,62,116,132"><strong>Снапшот (после).</strong> Его карта не тронута: блок 1 по-прежнему ведёт в участок B, поэтому снапшот видит данные на момент создания.</li>
+            <li data-box="654,62,116,60"><strong>Участок A (после).</strong> Блок 0 не перезаписывали, он остаётся общим.</li>
+            <li data-box="654,134,116,60"><strong>Участок B (после).</strong> Старая версия блока 1 теперь принадлежит только снапшоту и занимает место в пуле, пока снапшот не удалят. Это и есть цена снапшота.</li>
+            <li data-box="654,206,116,60"><strong>Участок C (после).</strong> Новые данные блока 1. При copy on write было бы наоборот: старые данные сначала скопировали бы в новое место, и запись превратилась бы в чтение и две записи.</li>
+            <li data-box="614,224,44,24"><strong>Новая строка карты.</strong> Единственное изменение метаданных при RoW: указатель ресурса переставлен на участок C, ничего не копируется.</li>
+          </ul>
+        </figure>
+
+        <p>Из рисунка видна цена снапшота: он ничего не стоит в момент создания, но удерживает старые версии изменённых блоков. Чем больше данных хост перезаписал после снапшота, тем больше места в пуле занято старыми версиями; освобождается оно, когда снапшот удаляют. На каждый ресурс TATLIN.AFA допускает до 16 снапшотов, на систему — до 32 000.</p>
+        <p>Если база данных лежит на нескольких ресурсах, например данные и журнал транзакций (файл, куда база сначала записывает каждое изменение) отдельно, снапшоты нужно сделать одновременно, иначе копия окажется несогласованной. Для этого служит группа консистенции — набор ресурсов, снапшоты которых создаются вместе с сохранением порядка записи (Write Order Fidelity): если запись в журнал попала в копию, то в копии есть и все записи, сделанные до неё на других ресурсах группы. В TATLIN.AFA в группе до 10 ресурсов.</p>
+
+        <h3>Клон — снапшот, в который можно писать</h3>
+        <p>Снапшот хранит прошлое состояние, а для тестов или анализа нужна копия, в которую можно писать, не трогая рабочие данные. <strong>Клон</strong> — ресурс, созданный из снапшота и доступный для чтения и записи. В системах с косвенной адресацией клон устроен так же, как снапшот: сначала он ссылается на участки снапшота, а при записи получает собственные. Ресурс вместе со всеми его снапшотами и клонами YADRO называет родственной группой (Family). Функция Refresh обновляет клон до более свежего снапшота с сохранением LUN ID: хост, к которому подключён клон, продолжает видеть тот же LUN, но уже со свежими данными.</p>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Снапшот живёт в том же пуле и на тех же накопителях, что и ресурс, и делит с ним участки. Он защищает от логических ошибок, например от случайного удаления таблицы, но не от потери самого пула: пропадёт пул — пропадут и ресурс, и все его снапшоты.</p>
+        </div>
+
+        <h2>Пул в карточке инсталляции</h2>
+        <p>Карточка банка в последний раз менялась в <a href="14-data-protection.html">главе 14</a>, где появилась защита T-RAID 14+2. Теперь в ней появились строки о пуле, ресурсе и снапшотах.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Пул</td><td>1 пул на 24 накопителя NVMe SSD 3,84 ТБ, T-RAID 14+2</td><td>Блоки базы разложены по всем накопителям; расширять пул по одному накопителю без остановки можно, когда есть свободные отсеки, а у банка заняты все 24, поэтому дальше — только с полками S24N (планируются)</td></tr>
+              <tr><td>Ёмкость пула</td><td>Сырая 92,16 ТБ, под данные 76,8 ТБ (слайд 36)</td><td>Требование в 20 ТБ закрыто почти с четырёхкратным запасом до компрессии</td></tr>
+              <tr><td>Ресурс</td><td>Тонкий ресурс 20 ТБ, компрессия включена (LZ4, гранулярность 4 КБ)</td><td>Пул тратит только записанное и сжатое; на хосте нужен регулярный TRIM/UNMAP, чтобы удалённое возвращалось в пул</td></tr>
+              <tr><td>Снапшоты</td><td>Ежедневный снапшот ресурса, не больше 16 на ресурс</td><td>Можно вернуться к состоянию базы за любой из последних 16 дней; место расходуется пропорционально изменённым данным</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Между хостом и накопителями в TATLIN.AFA стоят два слоя. Пул собирает накопители под одну схему защиты и превращает сырую ёмкость в полезную: из 92,16 ТБ на 24 накопителях банка под данные остаётся 76,8 ТБ. Над пулом работает карта косвенной адресации, которая для каждого блока ресурса хранит его настоящее место. Карта — это метаданные, и её потеря равна потере данных, поэтому её защищают не хуже самих данных, а рабочую часть выгодно держать в оперативной памяти контроллера.</p>
+        <p>Из карты следуют все возможности, которые звучат на созвонах. Тонкий ресурс получает место только при записи и отдаёт его обратно по TRIM/UNMAP, но позволяет пообещать хостам больше, чем есть в пуле. Компрессия LZ4 кладёт сжатые куски по 4 КБ куда угодно и записывает в карту, где они лежат. Снапшот Redirect-on-Write не копирует данные, а потом просто отправляет новые записи ресурса в новые места; клон — тот же снапшот, в который можно писать.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Теперь ясно, где лежат данные банка и как СХД их учитывает. Но все механизмы главы описывают систему, в которой всё исправно. Что происходит с пулом, картой и кэшем, когда отказывает накопитель, контроллер или питание, и как система возвращается в строй, разбирает следующая глава.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1 и 2 (сырая и неразмеченная ёмкость 720 ТБ, ускорители компрессии), с. 3 (лимиты пулов и ресурсов), с. 4 (тонкие пулы с косвенной адресацией и хранением ненулевых данных, пределы UNMAP, компрессия, лимиты снапшотов, расширение пула и балансировка), с. 5 (отсутствие привязки к дискам, лицензия на компрессию).</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 30 (RoW, клоны, Family, группы консистенции, Refresh), слайд 35 (тонкие пулы, TRIM/UNMAP, компрессия блоками 4 КБ), слайд 36 (расчёт ёмкости для 24 × 3,84 ТБ), слайд 37 (компрессия: LZ4, QAT и CPU, лицензия), слайд 61 (дедупликация в планах).</li>
+          <li><a href="https://web.archive.org/web/20260910111054/https://www.snia.org/sites/default/files/dictionary/SNIADictionary.pdf">SNIA Dictionary</a> (версия от 28.04.2026) — raw capacity, formatted (usable) capacity, thin provisioning, assigned capacity, oversubscription, metadata, trim/unmap, data compression, snapshot, copy on write, pointer remapping.</li>
+          <li><a href="https://man7.org/linux/man-pages/man7/lvmthin.7.html">lvmthin(7)</a> — пример тонких томов в Linux: поведение при заполнении пула, хрупкость метаданных, возврат места через discard, снапшоты на общих блоках.</li>
+          <li><a href="https://man7.org/linux/man-pages/man8/fstrim.8.html">fstrim(8)</a> — что делает TRIM со стороны хоста и рекомендуемая частота запуска.</li>
+          <li><a href="https://public.dhe.ibm.com/storage/EOS/flash_storwize/version86x/hardware_pdf/9k/fs9500_pdfguide.pdf">IBM FlashSystem 9500 Hardware Guide</a> — раздел «Power Supplies and Battery Backup» (с. 23): батареи нужны, чтобы контроллер сохранил кэш и метаданные при пропадании питания.</li>
+          <li><a href="https://github.com/lz4/lz4">LZ4 на GitHub</a> — описание алгоритма и таблица скорости и степени сжатия на наборе Silesia.</li>
+          <li><a href="https://www.intel.com/content/www/us/en/products/docs/accelerator-engines/what-is-intel-qat.html">Intel: What Is Intel QAT?</a> — какие операции ускоритель QuickAssist снимает с ядер.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 1. Что такое СХД и зачем она бизнесу — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="01-storage-basics">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 1 · ~15 мин</p>
+          <h1>Что такое СХД и зачем она бизнесу</h1>
+          <p class="meta">Предыдущая: <a href="index.html">оглавление</a> · Следующая: <a href="02-afa-tour.html">глава 2</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, чем СХД отличается от сервера с накопителями внутри и почему компании выносят хранение данных в отдельную систему;</li>
+              <li>различить DAS, SAN и NAS по тому, кто пользуется ёмкостью и что получает хост;</li>
+              <li>перевести скорость сети из Гбит/с в ГБ/с и обратно;</li>
+              <li>назвать пять величин, которые СХД даёт пользователю (ёмкость, IOPS, пропускная способность, задержка, доступность), и пересчитать IOPS в пропускную способность;</li>
+              <li>прочитать фразу «2 000 000+ IOPS» из материалов TATLIN.AFA вместе с условиями, при которых получена цифра.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>На созвонах команды СХД звучат одни и те же слова: «просели IOPS», «задержка выросла до двух миллисекунд», «по пропускной упёрлись в порты», «доступность пострадала при обновлении». Каждое из них описывает то, что чувствует владелец данных на другом конце: бухгалтерия, интернет-магазин, процессинг банковских карт. Пока непонятно, что именно измеряет каждая величина и как величины связаны, разговор о процессорах, памяти и накопителях повисает в воздухе: неясно, ради чего всё это железо.</p>
+        <p>Глава отвечает на два вопроса, с которых начинается любая СХД. Первый: зачем вообще отдельная система хранения, если у любого сервера уже есть свои накопители. Второй: по каким пяти числам заказчик решает, подходит ли ему система. Всё, что дальше в курсе говорится о железе и софте TATLIN.AFA, сводится к тому, как оно влияет на эти пять чисел.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Глава опирается только на бытовые знания. Компьютер хранит программы и файлы внутри себя и не теряет их при выключении. Сервер — такой же компьютер, который круглосуточно обслуживает другие программы по сети. База данных — программа, которая хранит записи (например, операции по картам) и постоянно читает и дописывает их.</p>
+        </div>
+
+        <h2>Сервер с накопителями и отдельная система хранения</h2>
+        <p>Любые данные в конечном счёте лежат на <strong>накопителе</strong> — устройстве, которое записывает данные и сохраняет их без питания; жёсткий диск в ноутбуке и флешка — бытовые примеры. Программа, которой нужны данные, работает на <strong>хосте</strong>: так в мире хранения называют любой компьютер, который подключает к себе хранилище и читает и пишет на нём данные. Словарь SNIA (отраслевой ассоциации производителей систем хранения) прямо перечисляет, что хостом может быть и мейнфрейм, и сервер, и обычный персональный компьютер.</p>
+        <p>Самый простой способ хранить данные — поставить накопители в сам сервер или подключить их к нему кабелем. Такую схему называют <strong>DAS</strong> (Direct Attached Storage, «хранилище с прямым подключением»): по определению SNIA, это накопители, подключённые к одному серверу локально и выделенные только ему. Для одного сервера схема хороша: дёшево, просто, данные рядом с программой. Трудности начинаются, когда серверов десятки. У одного сервера накопители забиты, у соседнего пустуют наполовину, а переложить свободное место из одного корпуса в другой нельзя. Если сервер сломался, его данные недоступны, пока его не починят, хотя сами накопители исправны. Чтобы добавить места, приходится останавливать и вскрывать конкретный сервер.</p>
+        <p>Поэтому компании выносят хранение в отдельное устройство. <strong>СХД</strong> (система хранения данных) — это отдельная система из множества накопителей и собственных вычислительных модулей со своим программным обеспечением, которая отдаёт <strong>ёмкость</strong> — объём данных, который помещается на её накопители, — многим хостам по сети. SNIA описывает такой массив как набор накопителей, объединённый управляющим ПО, которое показывает хостам не сами накопители, а абстрактное, удобное представление хранилища. Хост не знает, на каких именно накопителях лежат его данные: он видит выделенную ему ёмкость, а остальное решает СХД.</p>
+        <p>Отсюда три выгоды, ради которых бизнес платит за СХД. Ёмкость становится общей: место выделяется тому хосту, которому оно нужно сейчас, а не тому, в чей корпус когда-то поставили накопители. Надёжность закладывается в саму систему: у TATLIN.AFA, например, по даташиту продублированы все ключевые компоненты, и при отказе одного накопителя или модуля данные остаются доступны хостам. Рост не трогает серверы: ёмкость наращивается добавлением накопителей в СХД, а в презентации TATLIN.AFA отдельно указано расширение «на ходу», без остановки работы.</p>
+
+        <p>Как обе схемы выглядят вживую — на фото ниже: слева сервер со своими накопителями, справа отдельная СХД.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/d/d7/HP_Proliant_DL380_G6_%28Generation_6%29.jpeg" alt="Сервер HP ProLiant DL380 G6 спереди: плоский металлический корпус, в центре лицевой панели восемь узких горизонтальных гнёзд для накопителей в два столбца, в двух верхних стоят накопители с фиолетовыми наклейками и красными защёлками, остальные закрыты заглушками; справа привод DVD и решётка" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: так выглядит типичный сервер, у которого накопители стоят прямо в корпусе (DAS). Восемь узких гнёзд — в середине лицевой панели, два столбца по четыре; в двух верхних вставлены накопители (фиолетовая наклейка с объёмом, красная защёлка), остальные шесть пустые и закрыты заглушками. Этими накопителями пользуется только сам сервер.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:HP_Proliant_DL380_G6_(Generation_6).jpeg">Wikimedia Commons</a>, автор Servershop24, CC BY-SA 3.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/4/41/Wikimedia_Foundation_Servers-8055_01.jpg/1280px-Wikimedia_Foundation_Servers-8055_01.jpg" alt="Шкаф в дата-центре: сверху три одинаковых корпуса NetApp DS4243 с рядами накопителей, под ними корпус NetApp FAS3240 с решётчатой декоративной панелью, в самом низу ещё один корпус с логотипом Dell" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: так выглядит СХД в дата-центре Wikimedia Foundation. Три верхних корпуса DS4243 — это по 24 накопителя в каждом (четыре столбца по шесть), под ними NetApp FAS3240, к которому эти корпуса подключены. Накопители собраны отдельно от серверов, которые ими пользуются.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Wikimedia_Foundation_Servers-8055_01.jpg">Wikimedia Commons</a>, автор Victorgrigas, CC BY-SA 3.0</span></figcaption>
+          </figure>
+        </div>
+
+        <h2>Три способа отдать ёмкость хостам</h2>
+        <p>Хранилище подключают к хостам тремя основными способами, и различаются они двумя вещами: сколько хостов пользуются ёмкостью и в каком виде они её получают. DAS уже описан выше: накопители одного сервера, и больше никого.</p>
+        <p><strong>SAN</strong> (Storage Area Network, «сеть хранения данных») — это, по SNIA, сеть, основная задача которой — передавать данные между компьютерами и накопителями. К такой сети подключены хосты и СХД, и каждый хост получает выделенный ему кусок ёмкости так, будто это его собственный накопитель: база данных на хосте пишет на него так же, как писала бы на накопитель внутри сервера. Сеть при этом отдельная, предназначенная только для хранения, чтобы обычный рабочий трафик не мешал данным. SNIA подчёркивает, что SAN — это назначение сети, а не конкретная технология проводов.</p>
+        <p><strong>NAS</strong> (Network Attached Storage, «хранилище, подключённое к сети») — устройство, которое по определению SNIA подключается к сети и предоставляет клиентам доступ к файлам. Хост получает от NAS не накопитель, а готовые папки и файлы, как сетевую папку в офисе. Разбираться, где на накопителях лежит каждый файл, здесь берётся сам NAS, а хосту достаточно имени файла.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:01-storage-basics-1 -->
+<svg viewBox="0 0 960 504" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="01-storage-basics-1-title 01-storage-basics-1-desc" id="d-01-storage-basics-1-root">
+      <title id="01-storage-basics-1-title">Три способа подключить хранилище: DAS, SAN, NAS</title>
+      <desc id="01-storage-basics-1-desc">При DAS накопители принадлежат одному серверу; в SAN несколько хостов через отдельную сеть хранения получают ёмкость общей СХД как собственный накопитель; в NAS клиенты через общую сеть получают от NAS файлы и папки.</desc>
+      <defs>
+      <style>
+      #d-01-storage-basics-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-01-storage-basics-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-01-storage-basics-1-root .scroll { overflow-x: auto; }</style>
+        <pattern id="d-01-storage-basics-1-01-storage-basics-1-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="#2d3142" fill-opacity="0.10"/></pattern>
+        <marker id="d-01-storage-basics-1-01-storage-basics-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        <marker id="d-01-storage-basics-1-01-storage-basics-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+      </defs>
+      <rect width="100%" height="100%" fill="#f5f5f5"/>
+      <rect width="100%" height="100%" fill="url(#d-01-storage-basics-1-01-storage-basics-1-dots)" opacity="0.55"/>
+      <rect x="24" y="56" width="296" height="368" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <rect x="36" y="60" width="148" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="110.0" y="69" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">DAS · ПРЯМОЕ ПОДКЛЮЧЕНИЕ</text>
+      <rect x="332" y="56" width="296" height="368" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <rect x="344" y="60" width="116" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="402.0" y="69" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">SAN · СЕТЬ ХРАНЕНИЯ</text>
+      <rect x="640" y="56" width="296" height="368" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <rect x="652" y="60" width="116" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="710.0" y="69" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">NAS · ФАЙЛЫ ПО СЕТИ</text>
+      <path d="M 172,160 V 328" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow)"/>
+      <path d="M 412,160 V 212" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow)"/>
+      <path d="M 548,160 V 212" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow)"/>
+      <path d="M 480,276 V 328" fill="none" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow-accent)"/>
+      <path d="M 720,160 V 212" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow)"/>
+      <path d="M 856,160 V 212" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow)"/>
+      <path d="M 788,276 V 328" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow)"/>
+      <rect x="180" y="238" width="64" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="212.0" y="247" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">НАПРЯМУЮ</text>
+      <rect x="488" y="296" width="88" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="532.0" y="305" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАК НАКОПИТЕЛЬ</text>
+      <rect x="796" y="296" width="88" height="12" rx="2" fill="#f5f5f5"/>
+      <text x="840.0" y="305" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ФАЙЛЫ И ПАПКИ</text>
+      <rect x="72" y="96" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="72" y="96" width="200" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="80" y="104" width="36" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="98.0" y="113" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+      <text x="172.0" y="136" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сервер</text>
+      <text x="172.0" y="152" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">приложение</text>
+      <rect x="72" y="328" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="72" y="328" width="200" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="80" y="336" width="48" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="104.0" y="345" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DRIVES</text>
+      <text x="172.0" y="368" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+      <text x="172.0" y="384" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">только этого сервера</text>
+      <rect x="348" y="96" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="348" y="96" width="128" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="356" y="104" width="36" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="374.0" y="113" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+      <text x="412.0" y="136" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост 1</text>
+      <text x="412.0" y="152" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер</text>
+      <rect x="484" y="96" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="484" y="96" width="128" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="492" y="104" width="36" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="510.0" y="113" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+      <text x="548.0" y="136" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост 2</text>
+      <text x="548.0" y="152" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер</text>
+      <rect x="380" y="212" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="380" y="212" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="388" y="220" width="30" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="403.0" y="229" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NET</text>
+      <text x="480.0" y="252" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сеть хранения</text>
+      <text x="480.0" y="268" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">только для данных</text>
+      <rect x="380" y="328" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="380" y="328" width="200" height="64" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <rect x="388" y="336" width="54" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="415.0" y="345" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORAGE</text>
+      <text x="480.0" y="368" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">СХД</text>
+      <text x="480.0" y="384" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">общая ёмкость</text>
+      <rect x="656" y="96" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="656" y="96" width="128" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="664" y="104" width="36" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="682.0" y="113" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+      <text x="720.0" y="136" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Клиент 1</text>
+      <text x="720.0" y="152" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер или ПК</text>
+      <rect x="792" y="96" width="128" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="792" y="96" width="128" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <rect x="800" y="104" width="36" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="818.0" y="113" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+      <text x="856.0" y="136" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Клиент 2</text>
+      <text x="856.0" y="152" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер или ПК</text>
+      <rect x="688" y="212" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="688" y="212" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <rect x="696" y="220" width="30" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+      <text x="711.0" y="229" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NET</text>
+      <text x="788.0" y="252" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Общая сеть</text>
+      <text x="788.0" y="268" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">та же, что для работы</text>
+      <rect x="688" y="328" width="200" height="64" rx="6" fill="#f5f5f5"/>
+      <rect x="688" y="328" width="200" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <rect x="696" y="336" width="54" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+      <text x="723.0" y="345" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORAGE</text>
+      <text x="788.0" y="368" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">NAS</text>
+      <text x="788.0" y="384" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">отдаёт файлы</text>
+      <line x1="24" y1="448" x2="936" y2="448" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+      <text x="24" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+      <rect x="24" y="478" width="14" height="10" rx="2" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+      <text x="44" y="486" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Хост или клиент</text>
+      <rect x="154" y="478" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+      <text x="174" y="486" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Сеть</text>
+      <rect x="218" y="478" width="14" height="10" rx="2" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+      <text x="238" y="486" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Хранилище</text>
+      <rect x="312" y="478" width="14" height="10" rx="2" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+      <text x="332" y="486" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">СХД в сети хранения</text>
+      <line x1="466" y1="483" x2="494" y2="483" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-01-storage-basics-1-01-storage-basics-1-arrow)"/>
+      <text x="502" y="486" fill="#4f5d75" font-size="10" font-family="'Geist', sans-serif">Операции ввода-вывода</text>
+    </svg>
+<!-- /DIAGRAM:01-storage-basics-1 -->
+          </div>
+          <figcaption>DAS, SAN и NAS: при DAS накопители принадлежат одному серверу, в SAN общая СХД раздаёт ёмкость многим хостам как собственные накопители, в NAS клиенты получают по сети файлы и папки.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,54,296,372"><strong>DAS.</strong> Direct Attached Storage: по определению SNIA, накопители, подключённые к одному серверу локально и выделенные только ему. Схема дешёвая и простая, пока сервер один; трудности начинаются, когда серверов десятки.</li>
+            <li data-box="332,54,296,372"><strong>SAN.</strong> Storage Area Network: по SNIA, сеть, основная задача которой — передавать данные между компьютерами и накопителями. SAN — это назначение сети, а не конкретная технология проводов.</li>
+            <li data-box="640,54,296,372"><strong>NAS.</strong> Network Attached Storage: по определению SNIA, устройство, которое подключается к сети и предоставляет клиентам доступ к файлам. Удобно там, где множеству людей и программ нужны общие документы.</li>
+            <li data-box="70,94,204,68"><strong>Сервер.</strong> Хост, на котором работает приложение и стоят его собственные накопители. Если сервер сломался, его данные недоступны, пока его не починят, хотя сами накопители исправны.</li>
+            <li data-box="160,164,90,160"><strong>Прямое подключение.</strong> Накопители стоят в самом сервере или подключены к нему кабелем, без сети между ними. Чтобы добавить места, приходится останавливать и вскрывать конкретный сервер.</li>
+            <li data-box="70,326,204,68"><strong>Накопители.</strong> Устройства, которые записывают данные и сохраняют их без питания. У одного сервера они забиты, у соседнего пустуют наполовину, а переложить свободное место из корпуса в корпус нельзя.</li>
+            <li data-box="346,94,132,68"><strong>Хост 1.</strong> Любой компьютер, который подключает к себе хранилище и читает и пишет на нём данные; по словарю SNIA это может быть и мейнфрейм, и сервер, и персональный компьютер. Каждый хост в SAN получает выделенный ему кусок ёмкости.</li>
+            <li data-box="378,210,204,68"><strong>Сеть хранения.</strong> Отдельная сеть, предназначенная только для хранения, чтобы обычный рабочий трафик не мешал данным. К ней подключены и хосты, и СХД.</li>
+            <li data-box="466,278,114,48"><strong>Ёмкость как накопитель.</strong> Хост работает с выделенной ёмкостью так, будто это его собственный накопитель: база данных пишет на неё так же, как писала бы на накопитель внутри сервера. Поэтому для базы данных банка выбор почти всегда падает на SAN.</li>
+            <li data-box="378,326,204,68"><strong>СХД.</strong> Отдельная система из множества накопителей и собственных вычислительных модулей со своим программным обеспечением. Хост не знает, на каких накопителях лежат его данные, а все хосты разделяют её ёмкость и её скорость.</li>
+            <li data-box="654,94,132,68"><strong>Клиент 1.</strong> Сервер или персональный компьютер, которому нужны общие файлы. Ему достаточно имени файла: где файл лежит на накопителях, решает NAS.</li>
+            <li data-box="686,210,204,68"><strong>Общая сеть.</strong> Отдельной сети только для хранения, как в SAN, здесь нет: файлы идут по той же сети, по которой клиенты работают, как к сетевой папке в офисе.</li>
+            <li data-box="774,278,114,48"><strong>Файлы и папки.</strong> Клиент получает от NAS не накопитель, а готовые папки и файлы. В этом главное отличие от SAN, где хост получает ёмкость в виде накопителя.</li>
+            <li data-box="686,326,204,68"><strong>NAS.</strong> Хранилище, которое само разбирается, где на накопителях лежит каждый файл. Клиентам оно отдаёт уже файловый доступ, а раскладку данных держит у себя.</li>
+          </ul>
+        </figure>
+
+        <p>Для базы данных банка выбор почти всегда падает на SAN: база сама решает, как раскладывать записи по своему накопителю, и ей нужен именно накопитель, а не папка с файлами. NAS удобнее там, где множеству людей и программ нужны общие документы. Чем эти два вида доступа отличаются внутри, в этой главе неважно; важно, что СХД в SAN обслуживает сразу несколько хостов, и все они разделяют её ёмкость и её скорость.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Qnap_tvs-951x_nas_IMGP2371_smial_wp.jpg/1280px-Qnap_tvs-951x_nas_IMGP2371_smial_wp.jpg" alt="Небольшой NAS QNAP TVS-951X спереди: настольный корпус, слева кнопки POWER и COPY и разъём USB, справа пять высоких лотков для накопителей с номерами 1–5 и под ними четыре низких лотка S1–S4" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: так выглядит типичный небольшой NAS для офиса — настольная коробка, а не шкаф. Спереди пронумерованные лотки для накопителей (пять крупных 1–5 и четыре маленьких S1–S4), слева кнопка питания и индикаторы. Хосты получают от неё по сети не накопители, а папки и файлы.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Qnap_tvs-951x_nas_IMGP2371_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+        </figure>
+
+        <h2>Биты, байты и приставки</h2>
+        <p>Прежде чем говорить о скорости, нужно договориться о единицах. <strong>Бит</strong> — одна двоичная цифра, 0 или 1, наименьшая порция информации. <strong>Байт</strong> — группа из восьми бит; в байтах считают объём данных: размер файла, ёмкость накопителя, объём одной записи в базе. Правило, которое пригодится десятки раз: в одном байте 8 бит, значит, чтобы перевести биты в байты, число делят на 8.</p>
+        <p>Крупные объёмы записывают с приставками, и <strong>единицы ёмкости</strong> идут ступенями по тысяче: килобайт (КБ) — 1 000 байт, мегабайт (МБ) — миллион байт, гигабайт (ГБ) — миллиард, терабайт (ТБ) — 10<sup>12</sup> байт, петабайт (ПБ) — 10<sup>15</sup> байт. Именно так их определяет словарь SNIA, и именно в таких единицах производители указывают ёмкость накопителей и СХД: накопитель 3,84 ТБ — это 3,84 триллиона байт.</p>
+        <p>Скорость сети указывают иначе — в битах в секунду: Гбит/с, гигабит в секунду. По проводу или оптоволокну данные идут бит за битом, поэтому сетевые стандарты задают скорость линии в битах: гигабитная линия передаёт 10<sup>9</sup> бит в секунду. Объём данных при этом меряют в байтах, отсюда главная путаница. Порт 100 Гбит/с переносит не больше 100 / 8 = 12,5 ГБ/с данных. Обратный пересчёт тоже полезен: чтобы СХД отдала хостам 50 ГБ/с, её порты в сумме должны держать не меньше 50 × 8 = 400 Гбит/с. Деление на 8 даёт верхнюю оценку: часть битов линии уходит на служебное кодирование, например в схеме 8B/10B каждый байт передаётся десятью битами, поэтому полезных данных проходит чуть меньше.</p>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Программы и операционные системы иногда считают объём степенями двойки: 1 024 байта вместо 1 000. Для таких единиц Международная электротехническая комиссия ввела отдельные приставки — кибибайт (КиБ, 2<sup>10</sup> байт), мебибайт, гибибайт, тебибайт (ТиБ, 2<sup>40</sup> байт). Разница растёт с каждой ступенью: 1 ТБ = 10<sup>12</sup> байт ≈ 0,91 ТиБ, и накопитель на 3,84 ТБ — это примерно 3,49 ТиБ. Место никуда не пропало, это та же ёмкость в другой единице.</p>
+        </div>
+
+        <h2>Пять величин, которые чувствует пользователь</h2>
+        <p>Всё, что СХД делает для хоста, складывается из отдельных обращений. <strong>Операция ввода-вывода</strong> (I/O, input/output) — одно чтение или одна запись определённого объёма данных, которую хост отправляет хранилищу и на которую ждёт ответа. Когда база данных проводит платёж по карте, она отправляет в хранилище несколько таких операций: прочитать остаток, записать новую запись в журнал. Размер операции — сколько байт она читает или пишет: 4 КБ, 8 КБ, 256 КБ. Над потоком таких операций и определяются пять величин, по которым заказчик оценивает СХД.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Величина</th><th>Что измеряет</th><th>Единица</th><th>Бытовой образ</th></tr></thead>
+            <tbody>
+              <tr><td>Ёмкость</td><td>сколько данных помещается</td><td>ТБ, ПБ</td><td>площадь склада</td></tr>
+              <tr><td>IOPS</td><td>сколько операций система выполняет за секунду</td><td>операций/с</td><td>сколько покупателей касса обслуживает за секунду</td></tr>
+              <tr><td>Пропускная способность</td><td>сколько данных проходит за секунду</td><td>ГБ/с</td><td>сколько товара проезжает через ворота склада за секунду</td></tr>
+              <tr><td>Задержка</td><td>сколько ждёт одна операция</td><td>мс, мкс</td><td>сколько один покупатель стоит у кассы</td></tr>
+              <tr><td>Доступность</td><td>какую долю времени система работает, когда должна</td><td>%</td><td>часы, когда магазин открыт по расписанию</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>Ёмкость СХД измеряют в терабайтах или петабайтах. Это самая понятная из пяти величин и единственная, которая не говорит ничего о скорости.</p>
+        <p><strong>IOPS</strong> (I/O operations per second) — число операций ввода-вывода, которое система выполняет за секунду. Для базы данных с мелкими транзакциями это главная мера скорости: каждый платёж — несколько небольших операций, и чем больше их СХД успевает выполнить за секунду, тем больше платежей банк проводит одновременно.</p>
+        <p><strong>Пропускная способность</strong> (throughput) — объём данных, который проходит через систему за секунду, обычно в ГБ/с. Она важна там, где данные идут крупными порциями: построение отчётов по всей базе, резервное копирование, видео.</p>
+        <p><strong>Задержка</strong> (latency) — время от момента, когда хост отправил операцию, до момента, когда получил ответ; SNIA определяет её именно как время выполнения одного запроса. Задержку считают в миллисекундах (мс, тысячные доли секунды) и микросекундах (мкс, миллионные). Для банка это самая ощутимая величина: пока операция записи не подтверждена, платёж не проведён, и задержка хранилища прямо добавляется ко времени, которое покупатель стоит у терминала.</p>
+        <p><strong>Доступность</strong> (availability) — доля времени, когда система действительно работает, из того времени, когда она должна работать; её выражают в процентах за год. SNIA приводит пример: 99,95 % означает 0,0005 × 365 × 24 ≈ 4,38 часа простоя в год. Каждая следующая девятка сокращает допустимый простой в десять раз: 99,999 % — это уже около 5 минут в год.</p>
+
+        <h3>Как величины связаны между собой</h3>
+        <p>IOPS и пропускная способность — две стороны одного потока, и связывает их размер операции: пропускная способность = IOPS × размер операции. Мелкие операции дают много IOPS и скромные ГБ/с, крупные — наоборот. Это видно на цифрах YADRO для TATLIN.AFA (презентация, слайд 48): для каждого режима нагрузки указана одна из двух величин, а вторая получается из формулы.</p>
+
+        <figure class="widget" data-kind="bars">
+          <figcaption>Сколько операций в секунду выполняет TATLIN.AFA при разном размере операции: наведите на строку, чтобы увидеть, указана цифра или пересчитана</figcaption>
+          <table>
+            <thead><tr><th>Режим нагрузки</th><th>IOPS, тыс.</th></tr></thead>
+            <tbody>
+              <tr data-detail="указано: только чтение, 100 % случайная нагрузка (слайды 13 и 48)"><th scope="row">Чтение, операции по 4 КБ</th><td>2 000</td></tr>
+              <tr data-detail="указано для базы данных (слайд 48)"><th scope="row">70 % чтений, операции по 8 КБ</th><td>1 000</td></tr>
+              <tr data-detail="пересчёт: 50 ГБ/с ÷ 256 КБ"><th scope="row">Аналитика, операции от 256 КБ</th><td>≈195</td></tr>
+            </tbody>
+          </table>
+        </figure>
+
+        <figure class="widget" data-kind="bars">
+          <figcaption>Сколько данных в секунду проходит при тех же режимах: наведите на строку, чтобы увидеть пересчёт</figcaption>
+          <table>
+            <thead><tr><th>Режим нагрузки</th><th>ГБ/с</th></tr></thead>
+            <tbody>
+              <tr data-detail="пересчёт: 2 000 000 × 4 КБ"><th scope="row">Чтение, операции по 4 КБ</th><td>8</td></tr>
+              <tr data-detail="пересчёт: 1 000 000 × 8 КБ"><th scope="row">70 % чтений, операции по 8 КБ</th><td>8</td></tr>
+              <tr data-detail="указано: 50 000 МБ/с (слайд 48)"><th scope="row">Аналитика, операции от 256 КБ</th><td>50</td></tr>
+            </tbody>
+          </table>
+        </figure>
+
+        <p>Столбики идут в разные стороны. Переход с операций 8 КБ на операции от 256 КБ снижает IOPS примерно в пять раз, с 1 000 000 до 195 тысяч, а объём данных за секунду растёт в шесть раз, с 8 до 50 ГБ/с. Поэтому «быстрая СХД» без указания размера операции ничего не говорит: одна и та же система бывает рекордсменом то по IOPS, то по ГБ/с.</p>
+        <p>Задержка связана с IOPS по-другому. Высокие IOPS ничего не стоят, если каждая операция при этом ждёт слишком долго, поэтому цифру IOPS честно приводить вместе с задержкой, при которой она получена. На слайде 46 той же презентации YADRO даёт именно такой замер: при записи операциями по 8 КБ TATLIN.AFA выдавала около 690 тысяч IOPS при задержке 0,5 мс (лучший из четырёх сравниваемых способов подключения хостов). Для банка такая формулировка полезнее голого рекорда: из неё видно, укладывается ли система в его миллисекунду на нагрузке, похожей на его собственную.</p>
+        <p>Доступность стоит особняком: она не про скорость, а про то, будет ли вообще кому ответить. Но и она связана со скоростью: если при отказе одного компонента система продолжает работать, но вдвое медленнее, формально она доступна, а для процессинга, который упирается в задержку, это может означать очередь из платежей. Поэтому в презентации TATLIN.AFA отдельно упомянут режим, который сохраняет производительность при отказе одного из двух вычислительных модулей.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Сравнивать две СХД по цифрам из разных замеров. Если одну систему мерили только на чтениях, а другую на смеси чтений и записей, разница в IOPS ничего не говорит о самих системах: у одной и той же TATLIN.AFA на слайде 48 при смене условий цифра падает с 2 000 000 до 1 000 000 IOPS. Сравнивать можно только цифры, снятые при одинаковых размере операций, доле чтений и записей и задержке.</p>
+        </div>
+
+        <h2>Где в этой картине TATLIN.AFA</h2>
+        <p>TATLIN.AFA — СХД старшего уровня в линейке YADRO TATLIN, рассчитанная, по презентации производителя, на критически важные задачи крупных компаний: процессинг, биллинг, транзакционные базы данных. В терминах этой главы она работает по модели SAN: хосты получают её ёмкость как собственные накопители, а не как сетевые папки (в даташите в строке «Доступ к данным» указано «Блочный»). Производитель называет её All-NVMe: все накопители в ней флеш-накопители одного быстрого типа, механических жёстких дисков нет.</p>
+
+        <figure class="photo">
+          <img src="images/afa-front-bezel.jpg" alt="TATLIN.AFA спереди: плоский металлический корпус, лицевая сторона закрыта чёрной декоративной панелью с треугольным рельефом, слева логотип YADRO и индикаторы, справа табличка TATLIN.AFA" loading="lazy">
+          <figcaption>На что смотреть: вся система — один невысокий плоский корпус; на нём держатся все цифры из таблицы ниже. Накопители скрыты за декоративной панелью, слева на корпусе видны индикаторы состояния.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 1</span></figcaption>
+        </figure>
+
+        <p>Пять величин для TATLIN.AFA по материалам YADRO выглядят так (в даташите они названы целевыми характеристиками):</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Величина</th><th>Значение</th><th>Условия, при которых оно указано</th></tr></thead>
+            <tbody>
+              <tr><td>Ёмкость</td><td>до 720 ТБ неразмеченной ёмкости (всей ёмкости накопителей до того, как система разметит её под свои нужды)</td><td>24 накопителя по 30 ТБ; до 2 ПБ — с дополнительными корпусами накопителей, которые только планируются</td></tr>
+              <tr><td>IOPS</td><td>2 000 000+</td><td>только чтение, операции по 4 КБ, 100 % случайная нагрузка (слайды 13 и 48)</td></tr>
+              <tr><td>IOPS для баз данных</td><td>1 000 000</td><td>операции по 8 КБ, 70 % чтений (слайд 48)</td></tr>
+              <tr><td>Пропускная способность</td><td>до 50 ГБ/с</td><td>чтение операциями от 256 КБ, один из способов подключения хостов (даташит, слайд 48)</td></tr>
+              <tr><td>Задержка</td><td>0,5 мс при ~690 тысячах IOPS</td><td>запись операциями по 8 КБ (слайд 46)</td></tr>
+              <tr><td>Доступность</td><td>в процентах не указана</td><td>резервирование ключевых компонентов, обновление без потери доступа к данным (слайд 14)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Рекордные 2 000 000 IOPS получены в самых благоприятных условиях: только чтения и мелкие операции. «Случайная нагрузка» означает, что операции обращаются к разбросанным по ёмкости местам, а не читают данные подряд, и для хранилища это более трудный случай, чем последовательное чтение. Умножение снова сходится: 2 000 000 × 4 КБ = 8 ГБ/с, далеко от 50 ГБ/с, потому что 50 ГБ/с получены на совсем других, крупных операциях. Две рекламные цифры описывают разные режимы, и одновременно система их не показывает.</p>
+
+        <h2>Карточка инсталляции банка</h2>
+        <p>Через весь курс проходит один пример. Банк выбирает СХД под базу данных процессинга банковских карт. База работает на сервере <code>db-proc-01</code>, резервный сервер <code>db-proc-02</code> готов подхватить работу; оба сервера — хосты будущей СХД. Транзакции базы — мелкие записи по 8 КБ, платёж не должен ждать хранилище дольше миллисекунды, а остановки процессинга обходятся банку дорого. Решения по системе банк записывает в «Карточку инсталляции», и в каждой главе в ней появляются новые строки. Сейчас карточка начинается с требований — пяти величин этой главы. В карточке появились строки:</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Ёмкость</td><td>20 ТБ под базу процессинга</td><td>вся база помещается на одну систему</td></tr>
+              <tr><td>IOPS</td><td>200 000 операций/с, операции по 8 КБ</td><td>столько операций хранилище должно выполнять в час пик платежей</td></tr>
+              <tr><td>Пропускная способность</td><td>1,6 ГБ/с (200 000 × 8 КБ)</td><td>прямое следствие требования по IOPS при операциях 8 КБ; по сети это не меньше 12,8 Гбит/с</td></tr>
+              <tr><td>Задержка</td><td>меньше 1 мс на операцию</td><td>время ответа хранилища почти не заметно на фоне платежа</td></tr>
+              <tr><td>Доступность</td><td>99,999 % (около 5 минут простоя в год)</td><td>процессинг карт практически не останавливается</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>По материалам YADRO у TATLIN.AFA есть запас по ёмкости, IOPS, пропускной способности и задержке: 1 000 000 IOPS на операциях 8 КБ против требуемых 200 000 и 0,5 мс на записи 8 КБ против требуемой 1 мс. Проверить, откуда этот запас берётся и что может его съесть, — задача следующих глав.</p>
+
+        <h2>Итоги главы</h2>
+        <p>СХД появляется там, где серверов много, а данные должны жить дольше и надёжнее любого отдельного сервера. Она собирает накопители в одну систему, раздаёт их ёмкость многим хостам по сети хранения (SAN) или отдаёт файлы (NAS) и сама отвечает за то, чтобы отказ одной детали не остановил работу. Для заказчика она описывается пятью числами: ёмкостью, IOPS, пропускной способностью, задержкой и доступностью. Первые три легко пересчитываются друг в друга через размер операции и правило «8 бит в байте», а последние две и решают, заметит ли покупатель хранилище у терминала.</p>
+        <p>Из главы стоит унести привычку читать любую цифру производительности вместе с условиями: какие операции, какого размера, при какой задержке. «2 000 000+ IOPS» у TATLIN.AFA — честная цифра для чтения операциями по 4 КБ, а для базы банка ближе 1 000 000 IOPS на операциях по 8 КБ; именно с этим запасом карточка инсталляции переходит в следующие главы.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Пять величин описывают СХД снаружи, глазами хоста, но пока неизвестно, что внутри корпуса их обеспечивает и что произойдёт с ними при отказе одной детали. Чтобы это разобрать, нужно сначала увидеть саму систему: из каких блоков собран корпус TATLIN.AFA и где у него лицевая и тыльная стороны. Этому посвящена <a href="02-afa-tour.html">глава 2</a> — экскурсия по шасси.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://www.snia.org/education/online-dictionary">SNIA Dictionary</a> — определения host computer, direct attached storage, storage area network, network attached storage, storage array, I/O operation, IOPS, latency, availability (с примером 99,95 % = 4,38 ч), data transfer rate, byte, bit, Gbps, 8B/10B, kilobyte–petabyte в десятичной системе (использована PDF-версия от 28.04.2026).</li>
+          <li><a href="https://physics.nist.gov/cuu/Units/binary.html">NIST: Prefixes for binary multiples</a> — двоичные приставки МЭК (кибибайт, тебибайт) и сравнение с десятичными.</li>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — 2 000 000+ IOPS и до 50 ГБ/с (со сноской о способе подключения), 720 ТБ неразмеченной ёмкости, тип доступа к данным, резервирование компонентов, статус «целевые характеристики».</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 11 (задачи: процессинг, биллинг), 13 (2 000 000+ IOPS и условия замера), 14 (надёжность, расширение на ходу), 29 (режим производительности при отказе), 46 (IOPS при задержке 0,5 мс), 48 (IOPS и МБ/с по типам приложений).</li>
+          <li><a href="https://commons.wikimedia.org/wiki/File:Wikimedia_Foundation_Servers-8055_01.jpg">Wikimedia Commons: NetApp FAS3240 с тремя DS4243</a> — описание фотографии СХД в дата-центре.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

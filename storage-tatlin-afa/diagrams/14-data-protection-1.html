@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Страйпы схемы 4+2 на шести накопителях</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Geist', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: 'Geist Mono', monospace; font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: #4f5d75; margin-bottom: 0.5rem; }
+    h1 { font-family: 'Instrument Serif', 'Noto Serif', serif; font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Data layout · Diagram Design</p>
+    <h1>Страйпы схемы 4+2 на шести накопителях</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 428" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="14-data-protection-1-title 14-data-protection-1-desc">
+<title id="14-data-protection-1-title">Страйпы схемы 4+2 на шести накопителях</title>
+<desc id="14-data-protection-1-desc">Каждый страйп состоит из четырёх блоков данных и двух блоков чётности, лежащих на шести разных накопителях; от страйпа к страйпу блоки чётности переходят на другие накопители, поэтому выделенного накопителя под чётность нет.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<text x="116.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="13" font-weight="600" fill="#2d3142">Накопитель 1</text>
+<text x="260.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="13" font-weight="600" fill="#2d3142">Накопитель 2</text>
+<text x="404.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="13" font-weight="600" fill="#2d3142">Накопитель 3</text>
+<text x="548.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="13" font-weight="600" fill="#2d3142">Накопитель 4</text>
+<text x="692.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="13" font-weight="600" fill="#2d3142">Накопитель 5</text>
+<text x="836.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="13" font-weight="600" fill="#2d3142">Накопитель 6</text>
+<rect x="32" y="52" width="888" height="92" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="44" y="72" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">СТРАЙП 1 · 4 БЛОКА ДАННЫХ + 2 БЛОКА ЧЁТНОСТИ</text>
+<rect x="32" y="156" width="888" height="92" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="44" y="176" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">СТРАЙП 2 · 4 БЛОКА ДАННЫХ + 2 БЛОКА ЧЁТНОСТИ</text>
+<rect x="32" y="260" width="888" height="92" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="44" y="280" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">СТРАЙП 3 · 4 БЛОКА ДАННЫХ + 2 БЛОКА ЧЁТНОСТИ</text>
+<rect x="52" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="52" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="116.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D1</text>
+<text x="116.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="196" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="196" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="260.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D2</text>
+<text x="260.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="340" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="340" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="404.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D3</text>
+<text x="404.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="484" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="484" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="548.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D4</text>
+<text x="548.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="628" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="628" y="84" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="692.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">P1</text>
+<text x="692.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="772" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="772" y="84" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="836.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Q1</text>
+<text x="836.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="52" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="52" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="116.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D5</text>
+<text x="116.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="196" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="196" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="260.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D6</text>
+<text x="260.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="340" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="340" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="404.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D7</text>
+<text x="404.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="484" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="484" y="188" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="548.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">P2</text>
+<text x="548.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="628" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="628" y="188" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="692.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Q2</text>
+<text x="692.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="772" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="772" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="836.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D8</text>
+<text x="836.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="52" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="52" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="116.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D9</text>
+<text x="116.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="196" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="196" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="260.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D10</text>
+<text x="260.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="340" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="340" y="292" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="404.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">P3</text>
+<text x="404.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="484" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="484" y="292" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="548.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Q3</text>
+<text x="548.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="628" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="628" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="692.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D11</text>
+<text x="692.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="772" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="772" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="836.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">D12</text>
+<text x="836.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="32" y="380" width="16" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="56" y="390" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">D — БЛОК ДАННЫХ</text>
+<rect x="200" y="380" width="16" height="12" rx="2" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="224" y="390" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">P, Q — ДВА БЛОКА ЧЁТНОСТИ, ВЫЧИСЛЕННЫЕ ИЗ ЧЕТЫРЁХ БЛОКОВ ДАННЫХ СВОЕГО СТРАЙПА</text>
+<text x="32" y="412" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">Упрощённая схема: размер блоков и порядок их раскладки в TATLIN.AFA здесь условные.</text>
+
+</svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Очереди команд: SATA/SAS и NVMe</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Geist', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: 'Geist Mono', monospace; font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: #4f5d75; margin-bottom: 0.5rem; }
+    h1 { font-family: 'Instrument Serif', 'Noto Serif', serif; font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Diagram Design</p>
+    <h1>Очереди команд: SATA/SAS и NVMe</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 352" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="08-drives-2-title 08-drives-2-desc">
+<title id="08-drives-2-title">Очереди команд: SATA/SAS и NVMe</title>
+<desc id="08-drives-2-desc">Слева четыре ядра процессора отправляют команды в одну общую очередь накопителя SATA или SAS; справа у каждого ядра своя очередь NVMe к тому же накопителю.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="440" height="264" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">SATA / SAS · ОДНА ОЧЕРЕДЬ</text>
+
+<rect x="500" y="40" width="440" height="264" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="512" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">NVMe · ОЧЕРЕДЬ У КАЖДОГО ЯДРА</text>
+
+<line x1="84" y1="124" x2="84" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="188" y1="124" x2="188" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="292" y1="124" x2="292" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="396" y1="124" x2="396" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="240" y1="212" x2="240" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="564" y1="124" x2="564" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="564" y1="212" x2="564" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="668" y1="124" x2="668" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="668" y1="212" x2="668" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="772" y1="124" x2="772" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="772" y1="212" x2="772" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="876" y1="124" x2="876" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<line x1="876" y1="212" x2="876" y2="240" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+<rect x="40" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="40" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="84.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 1</text>
+
+<rect x="144" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="144" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="188.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 2</text>
+
+<rect x="248" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="248" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="292.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 3</text>
+
+<rect x="352" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="352" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="396.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 4</text>
+
+<rect x="60" y="164" width="360" height="48" rx="6" fill="#f5f5f5"/><rect x="60" y="164" width="360" height="48" rx="6" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="240.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Одна очередь</text>
+<text x="240.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДО 32 (SATA) / 256 (SAS) КОМАНД</text>
+
+<rect x="180" y="244" width="120" height="44" rx="6" fill="#f5f5f5"/><rect x="180" y="244" width="120" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="240.0" y="271.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель</text>
+
+<rect x="520" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="520" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="564.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 1</text>
+
+<rect x="520" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="520" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="564.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="564.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДО 64K</text>
+
+<rect x="624" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="624" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="668.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 2</text>
+
+<rect x="624" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="624" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="668.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="668.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДО 64K</text>
+
+<rect x="728" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="728" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="772.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 3</text>
+
+<rect x="728" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="728" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="772.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="772.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДО 64K</text>
+
+<rect x="832" y="80" width="88" height="44" rx="6" fill="#f5f5f5"/><rect x="832" y="80" width="88" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="876.0" y="107.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Ядро 4</text>
+
+<rect x="832" y="164" width="88" height="48" rx="6" fill="#f5f5f5"/><rect x="832" y="164" width="88" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="876.0" y="185.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Очередь</text>
+<text x="876.0" y="202.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">ДО 64K</text>
+
+<rect x="540" y="244" width="360" height="44" rx="6" fill="#f5f5f5"/><rect x="540" y="244" width="360" height="44" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="720.0" y="271.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель</text>
+
+<text x="20" y="332" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">Слева ядра ждут друг друга у общей очереди; справа каждое ядро ставит команды в свою, и накопитель выполняет их параллельно.</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

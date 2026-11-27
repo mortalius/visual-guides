@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 7. Сетевые карты: frontend, backend, управление — Как устроена СХД</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="07-network-cards">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 7 · ~20 мин</p>
+          <h1>Сетевые карты: frontend, backend, управление</h1>
+          <p class="meta">Предыдущая: <a href="06-card-form-factors.html">глава 6</a> · Следующая: <a href="08-drives.html">глава 8</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>отличить карту Ethernet (NIC), карту Fibre Channel (HBA) и карту с поддержкой RoCE и объяснить, в какую сеть каждая подключает контроллер;</li>
+              <li>узнать на фото трансиверы SFP и QSFP, оптический кабель с разъёмом LC и медный DAC-кабель;</li>
+              <li>объяснить, чем frontend-порты отличаются от backend-портов и от порта управления в TATLIN.AFA;</li>
+              <li>перевести скорость порта (32GFC, 25 Гбит/с, 2 × 200 Гбит/с) в гигабайты в секунду и оценить, что она даёт серверу банка.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Прошлая глава закончилась на том, что в пять слотов каждого контроллера TATLIN.AFA вставляются карты расширения. Почти все они нужны для одного: соединить контроллер с внешним миром. Но «внешний мир» у СХД неоднороден. Серверы базы данных ходят к ней за данными, администратор настраивает её и смотрит на графики, а в будущих версиях к ней будут подключаться полки расширения с дополнительными накопителями. Для каждой из этих связей используется своя сеть, свои карты и свои кабели.</p>
+        <p>На созвонах это звучит как «поставили две карты FC 32 гига», «на фронте 25-гигабитный Ethernet», «бэкенд на RoCE», «не хватает трансиверов QSFP». Глава объясняет, что стоит за каждым из этих слов, как отличить одну карту от другой на фотографии и что от скорости и числа портов зависит для серверов банка.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Хост — сервер, который хранит свои данные на СХД, а пропускная способность — сколько данных проходит за секунду, в Гбит/с для сетевых интерфейсов и в ГБ/с для данных (<a href="01-storage-basics.html">глава 1</a>). На тыльной стороне каждого контроллера есть порт управления, а полка расширения S24N, которая планируется, подключается к контроллерному шасси двумя каналами по 200 Гбит/с (<a href="02-afa-tour.html">глава 2</a>). Карта расширения вставляется в слот PCIe; у TATLIN.AFA пять таких слотов Gen5 x16 на контроллер, и слот x16 пропускает около 63 ГБ/с в каждую сторону (<a href="05-pcie.html">глава 5</a>, <a href="06-card-form-factors.html">глава 6</a>).</p>
+        </div>
+
+        <h2>Порт и сетевая карта</h2>
+        <p>Чаще всего на созвонах звучит слово «порт». <strong>Порт</strong> — это гнездо на устройстве, в которое вставляется сетевой кабель или модуль, вместе с электроникой, которая через это гнездо принимает и передаёт данные. У порта есть скорость (например, 25 Гбит/с) и тип сети, в которой он работает. Порт управления из главы 2 — один из таких портов; остальные порты контроллера находятся на картах в слотах.</p>
+        <p><strong>Сетевая карта (NIC)</strong>, от Network Interface Card, — карта расширения, на которой стоят один или несколько портов и микросхема, связывающая эти порты с шиной PCIe компьютера. Карта со стороны слота говорит на языке PCIe, а со стороны портов — на языке сети. Поэтому скорость карты ограничена двумя сторонами сразу: суммой скоростей её портов и шириной слота. Глава 5 уже показала, что слот Gen5 x16 с запасом вмещает карту на 2 × 100 Гбит/с.</p>
+
+        <figure class="photo">
+          <img src="images/afa-rear-config.jpg" alt="Тыльная сторона TATLIN.AFA прямо: два блока питания слева, два контроллера справа; в слотах SLOT 0 и SLOT 1 по четыре прямоугольных гнезда, в SLOT 2 два таких же, в SLOT 3 и SLOT 4 по два гнезда крупнее; на центральной панели гнёзда RJ45 и USB" loading="lazy">
+          <figcaption>На что смотреть: в каждом слоте стоит карта с рядом прямоугольных гнёзд, в которые вставляются модули и кабели; в SLOT 0 и SLOT 1 гнёзд по четыре, в SLOT 2 два таких же, а в SLOT 3 и SLOT 4 по два заметно более крупных. На центральной панели каждого контроллера видны гнёзда RJ45 — стандартные разъёмы для медного сетевого кабеля, как в офисной сети; по презентации там находятся порт управления и сервисный порт. Какой тип карты стоит в каком слоте, по рендеру не определить.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 22</span></figcaption>
+        </figure>
+
+        <p>Карты на рендере выглядят похоже, но подключают контроллер к разным сетям. В TATLIN.AFA их три вида: карты Ethernet, карты Fibre Channel и карта RoCE для полок. Различаются они не формой платы, а тем, по каким правилам передаются данные на проводе и к какому оборудованию тянется кабель.</p>
+
+        <h2>Ethernet: одна технология для всех сетей</h2>
+        <p><strong>Ethernet</strong> — семейство стандартов IEEE 802.3, которое описывает, как данные передаются по проводу или оптоволокну (физический уровень) и как устройства одной сети по очереди пользуются общей средой и адресуют друг другу кадры — порции данных с адресом получателя (канальный уровень). Это та же технология, что в офисной сети и в домашнем роутере, только быстрее. Её главное достоинство для ЦОД — универсальность. Сеть собирают на сетевых коммутаторах; сетевой коммутатор — устройство, которое соединяет порты многих серверов в одну сеть и пересылает данные между ними (не путать с коммутатором PCIe из главы 5, который раздаёт линии внутри контроллера). Одни и те же коммутаторы и кабели Ethernet несут трафик пользователей, резервного копирования, репликации и хранения.</p>
+        <p>Каждую новую скорость Ethernet вводит отдельная поправка к стандарту, и у каждой скорости есть типичный модуль в порту. Модули SFP и QSFP разобраны ниже, в разделе о трансиверах; пока достаточно того, что их названия встречаются в описаниях карт так же часто, как скорость.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Скорость</th><th>Поправка IEEE 802.3</th><th>Модуль в порту (примеры)</th><th>В ГБ/с, в каждую сторону, без учёта служебных данных</th></tr></thead>
+            <tbody>
+              <tr><td>1 Гбит/с</td><td>802.3ab, 1999 (медная витая пара)</td><td>гнездо RJ45</td><td>0,125</td></tr>
+              <tr><td>10 Гбит/с</td><td>802.3ae, 2002</td><td>SFP+</td><td>1,25</td></tr>
+              <tr><td>25 Гбит/с</td><td>802.3by, 2016</td><td>SFP28</td><td>≈3,1</td></tr>
+              <tr><td>100 Гбит/с</td><td>802.3ba, 2010</td><td>QSFP28, QSFP56</td><td>12,5</td></tr>
+              <tr><td>200 Гбит/с</td><td>802.3bs, 2017; 802.3cd, 2018</td><td>QSFP56</td><td>25</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Столбец модулей взят из документации конкретных карт: у NVIDIA ConnectX-6 Dx 25-гигабитные модели имеют порты SFP28, а модели на 100 и 200 Гбит/с — порты QSFP56. Порт старшей скорости обычно умеет работать и на младших: тот же 200-гигабитный порт ConnectX-6 Dx поддерживает 100, 50, 25, 10 и 1 Гбит/с. TATLIN.AFA по даташиту предлагает для подключения серверов Ethernet 10/25 и 100 Гбит/с.</p>
+
+        <h2>Отдельная сеть для хранения</h2>
+        <p>В главе 1 SAN была определена как отдельная сеть, назначение которой — передавать данные между серверами и накопителями. Ethernet может нести такую сеть, но исторически для SAN создали собственную технологию. <strong>Fibre Channel</strong> (FC) — технология передачи данных, предназначенная для подключения систем хранения к серверам; по ней данные доставляются без потерь и в том порядке, в каком были отправлены. Название пишется через британское «fibre»: первые версии работали только по оптоволокну, а когда добавился медный вариант, отрасль сменила написание, чтобы название не означало «только оптика».</p>
+        <p>Отсутствие потерь в FC обеспечивает механизм кредитов: отправитель передаёт данные только в пределах разрешений, которые заранее выдал получатель, поэтому кадрам не приходится пропадать из-за переполненного буфера. Сеть FC строится на своих коммутаторах, которые работают согласованно как один большой коммутатор (fabric), и в ней нет посторонних потоков данных. Для базы процессинга карт из этого следуют три свойства: сеть выделенная, данные не теряются по дороге, а задержка предсказуема, потому что соседний трафик в эту сеть не попадает. Эти свойства и объясняют, почему в карточке инсталляции сервер базы данных подключён именно через FC.</p>
+
+        <h3>Скорости и поколения FC</h3>
+        <p>Скорость FC записывают как число и буквы GFC: 16GFC, 32GFC, 64GFC. Каждое следующее поколение удваивает скорость, а порт совместим как минимум с двумя предыдущими: порт 64GFC работает и на 32GFC, и на 16GFC. Наряду со скоростью отрасль использует название поколения набора стандартов: Gen 6 пришло вместе с 32GFC, Gen 7 — с 64GFC. Поколение означает ещё и набор функций, поэтому производитель может назвать «Gen 7» и карту с максимальной скоростью 32GFC, как Broadcom называет свой адаптер LPe35002. С поколениями PCIe из главы 5 эти «Gen» никак не связаны: тот же LPe35002 с маркой Gen 7 подключается к серверу по PCIe Gen4.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Скорость</th><th>Поколение</th><th>В каждую сторону</th><th>На рынке с</th></tr></thead>
+            <tbody>
+              <tr><td>16GFC</td><td>Gen 5</td><td>1 600 МБ/с</td><td>2011</td></tr>
+              <tr><td>32GFC</td><td>Gen 6</td><td>3 200 МБ/с</td><td>2016</td></tr>
+              <tr><td>64GFC</td><td>Gen 7</td><td>6 400 МБ/с</td><td>2020</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>TATLIN.AFA поддерживает все три скорости. Карты FC 64 Гбит/с в презентации отнесены к аппаратным изменениям версии 4.1, вместе с картами Ethernet на четыре порта 10/25 Гбит/с.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>В таблице скоростей FCIA (Fibre Channel Industry Association) для 32GFC указано 6 400 МБ/с, а для 64GFC — 12 800 МБ/с. Это сумма двух направлений: в пресс-релизе о 64GFC FCIA прямо пишет «12 800 MB/s full-duplex». Порт 32GFC отдаёт серверу около 3,2 ГБ/с в одну сторону, и сравнивать его с потребностью базы данных нужно по этой цифре, так же как в главе 5 скорость PCIe бралась в одну сторону.</p>
+        </div>
+
+        <h3>HBA и сетевая карта</h3>
+        <p>Чтобы сервер попал в сеть FC, в него ставят <strong>HBA</strong> (Host Bus Adapter) — карту расширения, которая подключает компьютер через его шину к сети хранения. В мире FC слово HBA почти всегда означает именно карту Fibre Channel: у каждой такой карты есть уникальное имя WWN, по которому её узнают коммутаторы и СХД. Со стороны СХД в слотах контроллера стоят карты FC того же назначения: презентация TATLIN.AFA называет их «картами расширения портов ввода-вывода FC/Ethernet». Термин HBA шире, чем FC: Broadcom, например, называет HBA и адаптеры, к которым подключаются накопители внутри сервера, поэтому при разговоре стоит уточнять, о каком HBA речь.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/4/4a/Qle3442-cu_10gbe_nic.jpg/1280px-Qle3442-cu_10gbe_nic.jpg" alt="Сетевая карта QLogic QLE3442 с двумя пустыми гнёздами SFP+ на планке, радиатором на микросхеме и разъёмом PCIe x8 снизу" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: сетевая карта Ethernet на 2 × 10 Гбит/с. На металлической планке два пустых гнезда SFP+, под радиатором — микросхема, внизу — разъём PCIe x8.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Qle3442-cu_10gbe_nic.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/Qlogic_qle2672-ck.jpg/1280px-Qlogic_qle2672-ck.jpg" alt="Двухпортовая карта QLogic Fibre Channel 16 Гбит/с: в оба гнезда на планке вставлены трансиверы с чёрными заглушками, на микросхеме радиатор с вентилятором" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: двухпортовый HBA QLogic Fibre Channel 16 Гбит/с. Плата почти такая же, как у сетевой карты слева; в оба гнезда уже вставлены трансиверы с чёрными защитными заглушками.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Qlogic_qle2672-ck.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+        </div>
+        <p>Две фотографии показывают главное: по внешнему виду NIC и HBA почти не различить. Обе вставляются в слот PCIe, у обеих гнёзда одного формата на планке. Разница — в микросхеме и в сети, к которой ведёт кабель: из сетевой карты он идёт в коммутатор Ethernet, из HBA — в коммутатор FC. Отличить карты можно по маркировке на плате или по документации производителя.</p>
+
+        <h2>Трансиверы и кабели</h2>
+        <p>Гнёзда на планках карт пустые не просто так. Карта выдаёт электрический сигнал, а кабель может быть оптическим или медным, разной длины, для разных расстояний. Чтобы не выпускать отдельную карту под каждый случай, в гнездо вставляют сменный модуль. <strong>Трансивер</strong> (от transmitter + receiver, передатчик и приёмник) — модуль, который вставляется в гнездо порта и превращает электрический сигнал карты в сигнал для кабеля и обратно; у оптического трансивера это свет. Трансиверы вставляются и вынимаются на работающем оборудовании, поэтому сменить оптику на другую дальность можно без остановки.</p>
+        <p>Размеры гнезда и модуля, разъём и электрический интерфейс задают отраслевые соглашения производителей. <strong>SFP</strong> (Small Form-factor Pluggable) — компактный сменный модуль с одним каналом передачи; его варианты отличаются скоростью канала при тех же габаритах: SFP+ рассчитан на 10 Гбит/с, SFP28 — на 25 Гбит/с. У FC в порту тоже одноканальный модуль формата SFP: на фото справа выше — именно такие. <strong>QSFP</strong> (Quad SFP) — модуль покрупнее с четырьмя каналами, отсюда и скорость вчетверо выше: QSFP28 даёт 4 × 25 = 100 Гбит/с, QSFP56 удваивает её до 200 Гбит/с. По этой же причине порт QSFP28 можно разделить специальным кабелем на четыре порта SFP28.</p>
+        <p>Кабели бывают двух видов. Оптический кабель тянется на десятки и сотни метров: например, Broadcom для своих карт 32GFC и 64GFC указывает до 100 м по многомодовому волокну. Оптический трансивер подключается двумя волокнами — одно на передачу, другое на приём, и оба сходятся в сдвоенном разъёме LC. Медный кабель прямого подключения, DAC (Direct Attach Copper), — отрезок медного кабеля, на концах которого модули SFP или QSFP впаяны намертво: трансивер покупать не нужно, но длина невелика, у SFP+ DAC пассивного вида — до 7 м. Поэтому DAC используют внутри стойки, а оптику — между стойками и залами.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/7/7f/LR-Link_10GBASE-SR_SFP%2B_transceiver.jpg/1280px-LR-Link_10GBASE-SR_SFP%2B_transceiver.jpg" alt="Оптический трансивер SFP+ LR-Link: металлический корпус с наклейкой 10G/850nm/MM/300M, на торце чёрная заглушка в гнезде для кабеля" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: оптический трансивер SFP+ на 10 Гбит/с. На наклейке — скорость, длина волны 850 нм, тип волокна (MM — многомодовое) и дальность 300 м; на торце гнездо для кабеля, закрытое заглушкой.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:LR-Link_10GBASE-SR_SFP%2B_transceiver.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/f/f4/40Gb_QSFP%2B_copper_twinax_cable.jpg/1280px-40Gb_QSFP%2B_copper_twinax_cable.jpg" alt="Короткий чёрный медный кабель, на обоих концах которого закреплены металлические модули QSFP с зелёными язычками" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: медный DAC-кабель с модулями QSFP+ на концах. Модули заметно шире SFP+ слева, потому что внутри четыре канала; трансивер отдельно не нужен.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:40Gb_QSFP%2B_copper_twinax_cable.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/6/67/LC_Duplex_-_1.JPG/1280px-LC_Duplex_-_1.JPG" alt="Оранжевый оптический кабель, оканчивающийся сдвоенным разъёмом LC из двух светлых штекеров, рядом монета в один евро" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: оптический кабель со сдвоенным разъёмом LC. Два штекера — два волокна, на передачу и на приём; монета рядом показывает, насколько разъём мал.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:LC_Duplex_-_1.JPG">Wikimedia Commons</a>, автор Christophe Finot, CC BY-SA 3.0</span></figcaption>
+          </figure>
+        </div>
+
+        <p>Гнёзда и модули QSFP вживую — на фото ниже: их удобно сравнить с картой и трансивером SFP+ выше.</p>
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/0/00/Supermicro_AOC-UIBQ-M2_dual_port_InfiniBand_HCA.jpg/1280px-Supermicro_AOC-UIBQ-M2_dual_port_InfiniBand_HCA.jpg" alt="Карта расширения Supermicro AOC-UIBQ-M2 с радиатором на микросхеме и двумя пустыми гнёздами QSFP друг над другом у металлической планки; на гнёздах сверху игольчатые радиаторы" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: два пустых гнезда QSFP у планки. Каждое заметно шире и выше гнезда SFP+ на карте QLogic выше, а сверху на металлических корпусах гнёзд стоят игольчатые радиаторы. Это карта InfiniBand — сетевой технологии для вычислительных кластеров, — но у карт Ethernet на 100 и 200 Гбит/с гнёзда того же вида.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Supermicro_AOC-UIBQ-M2_dual_port_InfiniBand_HCA.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/5/51/QSFP28-100G-SR4.jpg/1280px-QSFP28-100G-SR4.jpg" alt="Оптический трансивер QSFP28 с наклейкой QSFP28-100G-SR4, Multi-mode 850nm; слева бежевая петля-ручка для извлечения и чёрная заглушка гнезда для кабеля" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: оптический трансивер QSFP28 на 100 Гбит/с. Корпус шире и длиннее, чем у SFP+; на наклейке тип (100G-SR4), многомодовое волокно и 850 нм. Петля-ручка слева нужна, чтобы вытащить модуль из гнезда; за чёрной заглушкой — гнездо под разъём MPO (справа).
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:QSFP28-100G-SR4.jpg">Wikimedia Commons</a>, автор Aurélien Rinaldi, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/21/MPO_Stecker_HR.jpg/1280px-MPO_Stecker_HR.jpg" alt="Торец разъёма MPO крупным планом: бирюзовый корпус, в чёрной вставке два ряда крошечных точек — торцы волокон — между двумя направляющими отверстиями" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: <strong>MPO</strong> — плоский разъём, в котором собрано от 4 до 24 волокон; на торце видны два ряда точек-волокон и по бокам два отверстия под направляющие штыри. Четырёхканальной оптике QSFP28 вида SR4 нужно 8 волокон, поэтому вместо сдвоенного LC у неё MPO. Цвет оболочки подсказывает тип волокна: бирюзовый обычно у многомодового волокна классов OM3 и OM4 (рассчитаны на 10 Гбит/с и выше), оранжевый, как у кабеля LC выше, — тоже у многомодового, жёлтый — у одномодового, второго основного типа волокна.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:MPO_Stecker_HR.jpg">Wikimedia Commons</a>, автор Reichle &amp; De-Massari, CC BY-SA 3.0 DE</span></figcaption>
+          </figure>
+        </div>
+
+        <h2>RDMA и RoCE</h2>
+        <p>Обычная передача по сети нагружает процессоры обеих сторон: отправитель готовит данные, получатель разбирает пришедшие кадры и раскладывает их по памяти. Когда два компьютера обмениваются десятками гигабайт в секунду, эта работа отнимает ядра, которые нужны для других задач. <strong>RDMA</strong> (Remote Direct Memory Access) — способ передачи, при котором данные перемещаются из памяти приложения одного компьютера прямо в память приложения другого без участия их процессоров; работу берёт на себя сетевая карта.</p>
+        <p>RDMA нужна сеть, по которой его передавать. <strong>RoCE</strong> (RDMA over Converged Ethernet) — способ передавать RDMA по сети Ethernet. Его вторая версия, RoCE v2, упаковывает данные RDMA в обычные пакеты IP, поэтому такой трафик может переходить из одной сети в другую так же, как интернет-трафик. Отсюда следствие для оборудования: карта RoCE — это сетевая карта Ethernet, которая умеет RDMA. Например, NVIDIA ConnectX-6 Dx — обычная карта Ethernet с портами SFP28 или QSFP56, и RoCE для неё — встроенная возможность, а не другой тип порта.</p>
+        <p>Плата за это — требования к сети. По документации NVIDIA, RoCE рассчитан на сеть Ethernet без потерь, и для надёжной работы ему нужно управление потоком: на всех картах и коммутаторах по пути включают PFC (Priority Flow Control), а для борьбы с перегрузкой используют ECN (Explicit Congestion Notification). В TATLIN.AFA RDMA работает в трёх местах:</p>
+        <ul>
+          <li>канал между верхним и нижним контроллером из главы 2 по даташиту работает по RDMA со скоростью 200 Гбит/с;</li>
+          <li>полки S24N (планируются в версии 5.0) подключаются к контроллерному шасси напрямую по RoCE, 2 × 200 Гбит/с, и под эту карту в каждом контроллере зарезервирован один слот;</li>
+          <li>с версии 4.1 по RoCE v2 можно подключать и серверы: для этого у СХД выделяются отдельные порты, на стороне сервера нужна карта Mellanox ConnectX-5 или новее, а в сети настраиваются PFC и ECN (презентация, слайд 45).</li>
+        </ul>
+        <p>Карта на 2 × 200 Гбит/с при полной загрузке передаёт 400 ÷ 8 = 50 ГБ/с в каждую сторону. Слот Gen5 x16 даёт около 63 ГБ/с, так что для такой карты он нужен целиком: в слот Gen4 x16 с его ≈31,5 ГБ/с она бы не поместилась.</p>
+
+        <h2>Frontend, backend и управление</h2>
+        <p>Теперь карты можно разложить по назначению. <strong>Frontend</strong> — порты и сеть, через которые к СХД подключаются хосты; по ним идут данные приложений, и именно их скорость видит сервер банка. <strong>Backend</strong> — порты и подключения, через которые контроллеры связываются со своими накопителями во внешних полках; у TATLIN.AFA это карта RoCE для полок S24N, которые планируются. Собственные 24 накопителя шасси к backend-портам не относятся: они подключены к контроллерам внутри шасси. <strong>Сеть управления</strong> — отдельная сеть, по которой администраторы подключаются к портам управления СХД, настраивают её через веб-интерфейс, командную строку или программный интерфейс для скриптов и получают оповещения; данные приложений по ней не идут.</p>
+
+        <figure class="diagram" style="--svg-min: 1280px">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:07-network-cards-1 -->
+<svg viewBox="0 0 1280 552" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="07-network-cards-1-title 07-network-cards-1-desc" id="d-07-network-cards-1-root">
+        <title id="07-network-cards-1-title">Три сети TATLIN.AFA: frontend, управление, backend</title>
+        <desc id="07-network-cards-1-desc">Серверы банка подключаются к frontend-портам контроллеров через FC- и Ethernet-коммутаторы, администратор — к портам управления через отдельный коммутатор, а планируемые полки S24N — к backend-портам RoCE.</desc>
+        <defs>
+      <style>
+      #d-07-network-cards-1-root { --color-paper:   #f5f5f5;   
+      --color-ink:     #2d3142;   
+      --color-muted:   #4f5d75;   
+      --color-accent:  #eb6c36;   
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #d-07-network-cards-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-07-network-cards-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-07-network-cards-1-root .diagram-container { overflow-x: visible; }</style>
+          <marker id="d-07-network-cards-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="d-07-network-cards-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+          <marker id="d-07-network-cards-1-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+
+          <!-- OPTIONAL: dot-pattern background. Uncomment the <pattern> and the second <rect> below if you want the dotted paper look. -->
+          <!--
+          <pattern id="d-07-network-cards-1-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="#2d3142" fill-opacity="0.10"/>
+          </pattern>
+          -->
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <!-- <rect width="100%" height="100%" fill="url(#d-07-network-cards-1-dots)" opacity="0.55"/> -->
+
+        <rect x="24" y="40" width="272" height="488" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="36" y="33" width="88" height="14" fill="#f5f5f5"/>
+<text x="42" y="43" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ХОСТЫ БАНКА</text>
+<rect x="336" y="40" width="272" height="488" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="348" y="33" width="44" height="14" fill="#f5f5f5"/>
+<text x="354" y="43" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">СЕТИ</text>
+<rect x="648" y="40" width="344" height="488" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="660" y="33" width="82" height="14" fill="#f5f5f5"/>
+<text x="666" y="43" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">TATLIN.AFA</text>
+<rect x="1032" y="40" width="224" height="488" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<rect x="1044" y="33" width="150" height="14" fill="#f5f5f5"/>
+<text x="1050" y="43" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">BACKEND · ПЛАНИРУЕТСЯ</text>
+<rect x="672" y="72" width="296" height="440" rx="6" fill="#f5f5f5"/>
+<rect x="672" y="72" width="296" height="440" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1.2"/>
+<line x1="272" y1="124" x2="358" y2="124" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#d-07-network-cards-1-arrow-accent)"/>
+<line x1="272" y1="264" x2="358" y2="264" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-07-network-cards-1-arrow)"/>
+<line x1="272" y1="404" x2="358" y2="404" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-07-network-cards-1-arrow)"/>
+<line x1="584" y1="124" x2="686" y2="124" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#d-07-network-cards-1-arrow-accent)"/>
+<rect x="624" y="102" width="24" height="14" fill="#f5f5f5"/>
+<text x="636" y="112" fill="#eb6c36" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">FC</text>
+<line x1="584" y1="264" x2="686" y2="264" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-07-network-cards-1-arrow)"/>
+<rect x="606" y="242" width="60" height="14" fill="#f5f5f5"/>
+<text x="636" y="252" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ETHERNET</text>
+<line x1="584" y1="404" x2="686" y2="404" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-07-network-cards-1-arrow)"/>
+<rect x="600" y="382" width="72" height="14" fill="#f5f5f5"/>
+<text x="636" y="392" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">УПРАВЛЕНИЕ</text>
+<rect x="48" y="88" width="224" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="88" width="224" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="160" y="120" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Серверы БД</text>
+<text x="160" y="136" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">DB-PROC-01 · DB-PROC-02</text>
+<rect x="48" y="228" width="224" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="228" width="224" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="160" y="260" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Тестовая среда</text>
+<text x="160" y="276" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">РЕПЛИКАЦИЯ НА 2-Ю ПЛОЩАДКУ</text>
+<rect x="48" y="368" width="224" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="368" width="224" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="160" y="400" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Администратор</text>
+<text x="160" y="416" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">WEB · CLI · REST API</text>
+<rect x="360" y="88" width="224" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="88" width="224" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="472" y="120" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FC-коммутаторы</text>
+<text x="472" y="136" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ОТДЕЛЬНАЯ СЕТЬ ХРАНЕНИЯ</text>
+<rect x="360" y="228" width="224" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="228" width="224" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="472" y="260" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ethernet-коммутаторы</text>
+<text x="472" y="276" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">СЕТЬ ДАННЫХ ETHERNET</text>
+<rect x="360" y="368" width="224" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="368" width="224" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+<text x="472" y="400" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Коммутатор управления</text>
+<text x="472" y="416" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">1 ГБИТ/С · RJ45</text>
+<text x="820" y="460" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллеры хранения</text>
+<text x="820" y="476" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ВЕРХНИЙ И НИЖНИЙ, ПОРТЫ НА КАЖДОМ</text>
+<text x="820" y="492" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">МЕЖДУ НИМИ RDMA 200 ГБИТ/С</text>
+<rect x="688" y="100" width="168" height="48" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="772" y="121" fill="#2d3142" font-size="11.5" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Frontend FC</text>
+<text x="772" y="135" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">HBA · 32 ГБИТ/С</text>
+<rect x="688" y="240" width="168" height="48" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="772" y="261" fill="#2d3142" font-size="11.5" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Frontend Ethernet</text>
+<text x="772" y="275" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">NIC · 25 ГБИТ/С</text>
+<rect x="688" y="380" width="168" height="48" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="772" y="401" fill="#2d3142" font-size="11.5" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Порт управления</text>
+<text x="772" y="415" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">2 × 1 ГБИТ/С · RJ45</text>
+<rect x="868" y="220" width="88" height="88" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="0.8"/>
+<text x="912" y="254" fill="#2d3142" font-size="11.5" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Backend</text>
+<text x="912" y="268" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ROCE</text>
+<text x="912" y="282" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">2×200 ГБИТ/С</text>
+<line x1="956" y1="264" x2="1054" y2="264" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#d-07-network-cards-1-arrow)"/>
+<rect x="988" y="242" width="36" height="14" fill="#f5f5f5"/>
+<text x="1006" y="252" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ROCE</text>
+<rect x="1056" y="228" width="176" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="1056" y="228" width="176" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="1144" y="260" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Полки S24N</text>
+<text x="1144" y="276" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ДО 2 ШТ. · V5.0</text>
+      </svg>
+<!-- /DIAGRAM:07-network-cards-1 -->
+          </div>
+          <figcaption>Три сети вокруг TATLIN.AFA: серверы БД и тестовая среда подключены к frontend-портам через свои коммутаторы, администратор — к портам управления через отдельный коммутатор, планируемые полки S24N — к backend-порту RoCE напрямую.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="334,38,276,492"><strong>Сети.</strong> Три независимые сети на своих коммутаторах. Перегрузка Ethernet тестовой среды не затрагивает FC-сеть серверов БД, а трафик администратора не отнимает пропускную способность у базы процессинга.</li>
+            <li data-box="670,70,300,444"><strong>Контроллеры хранения.</strong> Порты есть на каждом из двух контроллеров: карты стоят в пяти слотах PCIe Gen5 x16, порт управления — на центральной панели. Канал между верхним и нижним контроллером по даташиту работает по RDMA.</li>
+            <li data-box="46,86,228,76"><strong>Серверы БД.</strong> db-proc-01 и db-proc-02 из карточки инсталляции. Их подключают по FC: выделенная сеть, данные не теряются по дороге, задержка предсказуема.</li>
+            <li data-box="46,226,228,76"><strong>Тестовая среда и репликация.</strong> Этот трафик идёт по Ethernet 25 Гбит/с и не делит сеть с базой процессинга; на порт приходится около 3,1 ГБ/с в каждую сторону.</li>
+            <li data-box="46,366,228,76"><strong>Администратор.</strong> Настраивает СХД через веб-интерфейс, командную строку или программный интерфейс для скриптов и получает оповещения. Данные приложений через это подключение не идут; выгрузка отчётов из базы идёт через frontend.</li>
+            <li data-box="358,86,228,76"><strong>FC-коммутаторы.</strong> Работают согласованно как один большой коммутатор — fabric. Механизм кредитов не даёт кадрам пропадать из-за переполненного буфера, посторонних потоков в этой сети нет.</li>
+            <li data-box="358,226,228,76"><strong>Ethernet-коммутаторы.</strong> Универсальная сеть IEEE 802.3: одни и те же коммутаторы и кабели несут трафик пользователей, резервного копирования, репликации и хранения. Не путать с коммутатором PCIe из главы 5.</li>
+            <li data-box="358,366,228,76"><strong>Коммутатор управления.</strong> Обычный медный Ethernet с гнёздами RJ45. Объём команд и графиков невелик, поэтому 1 Гбит/с хватает с запасом.</li>
+            <li data-box="686,98,172,52"><strong>Frontend FC.</strong> Карта FC в слоте контроллера, того же назначения, что HBA в сервере. Порт 32GFC отдаёт около 3,2 ГБ/с в одну сторону: цифра 6 400 МБ/с из таблицы FCIA — сумма двух направлений.</li>
+            <li data-box="686,238,172,52"><strong>Frontend Ethernet.</strong> Сетевая карта с портами SFP28 на 25 Гбит/с. По даташиту TATLIN.AFA предлагает для серверов Ethernet 10/25 и 100 Гбит/с, а с версии 4.1 — карты на четыре порта 10/25 Гбит/с.</li>
+            <li data-box="686,378,172,52"><strong>Порт управления.</strong> На схеме портов в презентации подписан MI (Management Interface); рядом — порт S для сервисного подключения инженеров поддержки.</li>
+            <li data-box="866,218,92,92"><strong>Backend RoCE.</strong> Под эту карту в каждом контроллере зарезервирован один слот. При 2 × 200 Гбит/с она передаёт 50 ГБ/с в каждую сторону, поэтому ей нужен слот Gen5 x16 целиком: в Gen4 x16 с его ≈31,5 ГБ/с она бы не поместилась.</li>
+            <li data-box="956,240,100,28"><strong>Подключение RoCE.</strong> Полки подключаются напрямую, без коммутатора. RoCE — это RDMA поверх Ethernet: данные идут из памяти в память без участия процессоров, а сети нужно управление потоком PFC и ECN.</li>
+            <li data-box="1054,226,180,76"><strong>Полки S24N.</strong> Планируются в версии 5.0: до 2 полок, всего до 72 накопителей. Пока базе хватает одного шасси на 24 отсека, а собственные накопители шасси к backend-портам не относятся.</li>
+          </ul>
+        </figure>
+
+        <p>Разделение на три сети защищает данные и предсказуемость. Когда администратор работает в веб-интерфейсе, смотрит графики или получает оповещения, этот трафик идёт по сети управления и не отнимает пропускную способность у базы процессинга; выгрузка отчётов из самой базы, наоборот, идёт через frontend, как любые данные приложений. Если перегрузится Ethernet тестовой среды, это не затронет FC-сеть серверов БД. Сеть управления в TATLIN.AFA по даташиту — 2 порта по 1 Гбит/с, то есть обычный медный Ethernet с гнездом RJ45; этого с запасом хватает для команд и графиков, где объём данных невелик.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/7/71/RJ-45_Ethernet_socket_on_Lenovo_T410_Laptop_%28cropped%29.jpg/1280px-RJ-45_Ethernet_socket_on_Lenovo_T410_Laptop_%28cropped%29.jpg" alt="Гнездо RJ45 на корпусе ноутбука крупным планом: квадратное отверстие с выемкой сверху и восемью тонкими пружинными контактами в ряд" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: так выглядит гнездо RJ45 крупно — почти квадратное отверстие, сверху выемка под защёлку штекера, внутри восемь тонких пружинных контактов в ряд. Здесь оно на ноутбуке, но порты управления на центральной панели контроллера TATLIN.AFA узнаются по той же форме: медное гнездо без сменного модуля.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:RJ-45_Ethernet_socket_on_Lenovo_T410_Laptop_(cropped).jpg">Wikimedia Commons</a>, автор Pittigrilli, CC BY-SA 4.0</span></figcaption>
+        </figure>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>На схеме расположения портов в презентации TATLIN.AFA (слайд 23) порты подписаны четырьмя сокращениями: FE (Front-End, карты FC/Ethernet для хостов), BE (Back-End, карты для полок S24N), MI (Management Interface, подключение к сети управления клиента) и S (Service, порт для сервисного подключения инженеров поддержки). Эти же сокращения встречаются в рабочих обсуждениях: «вынули карту FE» означает карту для подключения серверов, а не порт управления.</p>
+        </div>
+
+        <h3>Что дают число и скорость портов</h3>
+        <p>Скорость одного frontend-порта ограничивает поток одного подключения: сервер на одном порту 32GFC получает не больше ≈3,2 ГБ/с в каждую сторону, на порту 25 Гбит/с — около 3,1 ГБ/с. Число портов ограничивает, сколько серверов и подключений СХД обслужит одновременно и какую суммарную пропускную способность можно снять с системы. Даташит задаёт для TATLIN.AFA максимум frontend-портов на систему, и сумму их скоростей полезно сразу сравнить с тем, сколько отдаёт сама система:</p>
+
+        <figure class="widget" data-kind="bars">
+          <figcaption>Суммарная скорость frontend-портов и потолок системы в 400 Гбит/с: наведите на строку или выберите её</figcaption>
+          <table>
+            <thead><tr><th>Конфигурация</th><th>Сумма скоростей, Гбит/с</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Потолок системы, 50 ГБ/с</th><td>400</td></tr>
+              <tr><th scope="row">Ethernet 10/25 Гбит/с, максимум 32 порта (при 25 Гбит/с)</th><td>800</td></tr>
+              <tr><th scope="row">Ethernet 100 Гбит/с, максимум 16 портов</th><td>1 600</td></tr>
+              <tr><th scope="row">Fibre Channel 16/32/64 Гбит/с, максимум 20 портов (при 64 Гбит/с)</th><td>1 280</td></tr>
+              <tr><th scope="row">4 порта Ethernet 100 Гбит/с</th><td>400</td></tr>
+              <tr><th scope="row">16 портов Ethernet 25 Гбит/с</th><td>400</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <p>Сумма по максимуму — потолок портов, а не системы: даташит указывает для TATLIN.AFA до 50 ГБ/с, то есть 400 Гбит/с, и эта цифра дана для подключения хостов по RoCE. Чтобы frontend не ограничивал 50 ГБ/с в одну сторону, суммарная скорость портов должна быть не меньше 400 Гбит/с: это, например, четыре порта по 100 Гбит/с или шестнадцать по 25 Гбит/с. Отсюда практическое правило для обсуждения конфигурации: если банку нужна высокая пропускная способность, считать нужно сразу три вещи — скорость порта, число портов и то, сколько из них реально задействовано подключениями серверов.</p>
+
+        <h2>Порты в карточке инсталляции</h2>
+        <p>В прошлый раз карточка инсталляции обновлялась в <a href="06-card-form-factors.html">главе 6</a>, где к строке о пяти слотах добавилась строка о формфакторах карт. Теперь в ней появились строки о портах, а строка о порте управления из главы 2 уточнена:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Frontend FC</td><td>Fibre Channel 32 Гбит/с (32GFC), карты FC в обоих контроллерах</td><td>Серверы БД <code>db-proc-01</code> и <code>db-proc-02</code> работают в отдельной сети хранения без потерь; ≈3,2 ГБ/с в каждую сторону на порт</td></tr>
+              <tr><td>Frontend Ethernet</td><td>Ethernet 25 Гбит/с для репликации и тестовой среды</td><td>Репликация на вторую площадку и тестовая среда не делят сеть с базой процессинга; ≈3,1 ГБ/с на порт</td></tr>
+              <tr><td>Backend</td><td>RoCE 2 × 200 Гбит/с к полкам S24N (планируется, v5.0); 1 слот на контроллер зарезервирован</td><td>Пока не используется: базе хватает одного шасси на 24 отсека; в v5.0 к системе можно будет добавить до 2 полок, всего до 72 накопителей</td></tr>
+              <tr><td>Порт управления</td><td>2 × 1 Гбит/с, RJ45, отдельная сеть управления</td><td>Администрирование и мониторинг не отнимают пропускную способность у данных</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Порты контроллера делятся по назначению на три группы. Frontend соединяет СХД с серверами: в TATLIN.AFA это карты Ethernet на 10/25 или 100 Гбит/с и карты Fibre Channel на 16/32/64 Гбит/с. Backend соединяет контроллеры с полками S24N по RoCE на 2 × 200 Гбит/с, но полки пока только планируются. Сеть управления — пара медных портов по 1 Гбит/с для администраторов. Ethernet универсален и использует общие коммутаторы, а FC — отдельная сеть только для хранения, без потерь и с предсказуемой задержкой; поэтому база процессинга карт подключена по FC, а репликация и тестовая среда — по Ethernet.</p>
+        <p>На фотографии карты Ethernet и FC почти одинаковы, различает их микросхема и сеть, в которую ведёт кабель. Скорость задаёт порт карты, а сменный модуль в его гнезде должен эту скорость поддерживать: одноканальный SFP или четырёхканальный QSFP, оптический с разъёмом LC или медный DAC внутри стойки. Скорость порта в Гбит/с нужно делить на 8, а цифры FC из таблиц FCIA — ещё и на два направления, чтобы получить честные ГБ/с для одного сервера. RDMA и RoCE позволяют гнать данные из памяти в память без участия процессоров, но требуют сети Ethernet без потерь с настроенными PFC и ECN.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">По этим проводам ходят протоколы доступа — правила, по которым сервер просит СХД прочитать или записать данные; ими займётся отдельная глава. А пока на другом конце пути данных остаются накопители: порт может принимать гигабайты в секунду, но в конце концов их нужно куда-то записать. Из каких накопителей собрана TATLIN.AFA и чем они отличаются от привычного диска в компьютере, разбирает <a href="08-drives.html">следующая глава</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1: порты FC 16/32/64 и Ethernet 10/25/100, до 50 ГБ/с для подключения по RoCE; с. 2: максимум портов 32/16/20; с. 5: RDMA 200 Гб/с между контроллерами, сеть управления 2 × 1 Гб/с, IEEE 802.3u/802.3ab; с. 6: S24N с интерфейсами 2 × 200 Гб/с RoCE.</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 22: 5 слотов, 1 слот под карту RoCE для S24N, management-модуль; слайд 23: подписи FE, BE, MI, S; слайд 24: прямое подключение S24N по RoCE; слайд 45: подключение хостов по RoCE, выделенные порты, PFC + ECN, ConnectX-5; слайд 61: карты 4 × 10/25 Eth и FC 64 в v4.1.</li>
+          <li><a href="https://en.wikipedia.org/wiki/IEEE_802.3">IEEE 802.3 (Wikipedia)</a> — что описывает стандарт; таблица поправок 802.3u, ab, ae, ba, by, bs, cd с годами.</li>
+          <li><a href="https://fibrechannel.org/wp-content/uploads/2023/07/FCIA-Speedmap-V24-July-2023.pdf">FCIA Speedmap V24, 2023</a> — скорости 8GFC–256GFC, линейная скорость, годы выхода на рынок, совместимость с двумя предыдущими скоростями.</li>
+          <li><a href="https://fibrechannel.org/wp-content/uploads/2023/08/FCIA-Roadmap-2023-Side1-PRESS.pdf">FCIA Roadmap 2023</a> — SFP для одноканальных скоростей FC, разъём LC duplex, дальности по многомодовому волокну.</li>
+          <li><a href="https://www.fiberopticsonline.com/doc/industrys-fastest-storage-speed-industry-association-gfc-gen-fibre-channel-0001">FCIA: 64GFC and Gen 7 Fibre Channel</a> — пресс-релиз: 12 800 MB/s full-duplex, совместимость с 16GFC и 32GFC.</li>
+          <li><a href="https://en.wikipedia.org/wiki/Fibre_Channel">Fibre Channel (Wikipedia)</a> — доставка без потерь и по порядку, механизм кредитов, fabric, HBA и WWN, написание «fibre», таблица скоростей в одну сторону и поколений.</li>
+          <li><a href="https://www.broadcom.com/products/storage/fibre-channel-host-bus-adapters/lpe35002-m2">Broadcom Emulex LPe35002</a> и <a href="https://www.broadcom.com/products/storage/fibre-channel-host-bus-adapters/lpe36002-m64">LPe36002</a> — HBA FC: «Gen 7» для карт 32GFC и 64GFC, PCIe Gen4 x8, оптика с разъёмом LC, до 100 м по OM4.</li>
+          <li><a href="https://www.broadcom.com/products/storage/host-bus-adapters/sas-nvme-9500-16i">Broadcom HBA 9500-16i</a> — пример HBA для подключения накопителей, а не сети.</li>
+          <li><a href="https://en.wikipedia.org/wiki/Small_Form-factor_Pluggable">Small Form-factor Pluggable (Wikipedia)</a> — SFP, SFP+, SFP28, QSFP28, QSFP56, номера спецификаций SFF, DAC до 7 м, разделение QSFP28 на четыре SFP28.</li>
+          <li><a href="https://networking-docs.nvidia.com/connectx6dxhw/introduction">NVIDIA ConnectX-6 Dx: Introduction</a> — модели на 25/100/200 Гбит/с и их порты SFP28/QSFP56, поддержка RoCE.</li>
+          <li><a href="https://networking-docs.nvidia.com/mlnxofedswum/24010331/rdma+over+converged+ethernet+(roce)">NVIDIA: RDMA over Converged Ethernet (RoCE)</a> — определение RDMA и RoCE, RoCE v2 поверх UDP/IP, требование сети без потерь и PFC.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Карта стоя, на райзере и OCP NIC 3.0 в разрезе</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Geist', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: 'Geist Mono', monospace; font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: #4f5d75; margin-bottom: 0.5rem; }
+    h1 { font-family: 'Instrument Serif', 'Noto Serif', serif; font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Diagram Design</p>
+    <h1>Карта стоя, на райзере и OCP NIC 3.0 в разрезе</h1>
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="06-card-form-factors-1-title 06-card-form-factors-1-desc">
+<title id="06-card-form-factors-1-title">Карта стоя, на райзере и OCP NIC 3.0 в разрезе</title>
+<desc id="06-card-form-factors-1-desc">В шасси 2U высотой 88 мм с двумя контроллерами ниже 44 мм ни низкопрофильная карта 68,90 мм, ни полновысотная 111,15 мм не встают стоя; карту кладут плашмя на райзер или используют карту OCP NIC 3.0, которая вдвигается в разъём в плоскости платы.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="300" height="360" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">КАРТА СТОЯ · ВЫСОТА В МАСШТАБЕ</text>
+<rect x="336" y="40" width="292" height="360" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="348" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">СПОСОБ 1 · РАЙЗЕР</text>
+<rect x="644" y="40" width="296" height="360" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="656" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" letter-spacing="1" fill="#4f5d75">СПОСОБ 2 · OCP NIC 3.0</text>
+<rect x="40" y="184" width="260" height="176" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<line x1="40" y1="272" x2="300" y2="272" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="48" y="202" text-anchor="start" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#2d3142">Шасси 2U · 88 мм</text>
+<text x="48" y="290" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">&lt; 44 мм</text>
+<rect x="40" y="352" width="260" height="8" fill="#bfc0c0"/>
+<rect x="150" y="214" width="12" height="138" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="144" y="230" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="#2d3142">LP · 68,90 мм</text>
+<rect x="250" y="130" width="12" height="222" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="244" y="146" text-anchor="end" font-family="Geist Mono, monospace" font-size="10" fill="#2d3142">FH · 111,15 мм</text>
+<text x="32" y="384" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">в контроллер ни одна не встаёт стоя</text>
+<text x="352" y="264" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">контроллер · &lt; 44 мм</text>
+<rect x="352" y="272" width="260" height="88" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="352" y="352" width="260" height="8" fill="#bfc0c0"/>
+<rect x="380" y="296" width="12" height="56" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="398" y="304" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">райзер</text>
+<rect x="392" y="312" width="200" height="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="492" y="326" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" font-weight="600" fill="#2d3142">карта PCIe</text>
+<text x="348" y="384" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">слот повёрнут, карта лежит над платой</text>
+<text x="660" y="264" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">контроллер · &lt; 44 мм</text>
+<rect x="660" y="272" width="264" height="88" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="660" y="352" width="264" height="8" fill="#bfc0c0"/>
+<rect x="676" y="328" width="190" height="20" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="768" y="342" text-anchor="middle" font-family="Geist, sans-serif" font-size="11" font-weight="600" fill="#2d3142">карта OCP</text>
+<rect x="860" y="328" width="28" height="24" rx="3" fill="#ececec" stroke="#2d3142" stroke-width="1"/>
+<text x="874" y="320" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">разъём</text>
+<text x="656" y="384" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">вдвигается снаружи краем в разъём</text>
+<text x="20" y="424" text-anchor="start" font-family="Geist Mono, monospace" font-size="10" fill="#4f5d75">Схема условная: высота карт и шасси в масштабе, длина — нет; где в TATLIN.AFA райзер, а где OCP NIC 3.0, не показано.</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

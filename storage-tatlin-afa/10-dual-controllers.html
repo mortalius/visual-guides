@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 10. Два контроллера: отказоустойчивость — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="10-dual-controllers">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 10 · ~15 мин</p>
+          <h1>Два контроллера: отказоустойчивость</h1>
+          <p class="meta">Предыдущая: <a href="09-power.html">глава 9</a> · Следующая: <a href="11-block-file-access.html">глава 11</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, что такое единая точка отказа, и показать на шасси TATLIN.AFA, какие компоненты задублированы;</li>
+              <li>объяснить, как один накопитель подключён сразу к двум контроллерам;</li>
+              <li>различить Active-Passive, асимметричный Active-Active и Symmetric Active-Active и сказать, что значит строка даташита «без привязки ресурса к определенному контроллеру»;</li>
+              <li>объяснить, что передаётся по интерконнекту и зачем кэш записи хранится в двух контроллерах;</li>
+              <li>описать, что почувствует сервер банка при failover: короткую паузу и, возможно, снижение скорости, но не потерю записанных данных.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>В прошлой главе блоки питания и батареи получили по запасному экземпляру, и пропадание электричества перестало грозить данным банка. Но кэш с записями, на которые сервер <code>db-proc-01</code> уже получил ответ «записано», живёт в памяти контроллера, а контроллер — отдельный компьютер, который может отказать целиком: сгорит системная плата, зависнет программа, выйдет из строя процессор. Батарея здесь бесполезна, потому что память отказавшего контроллера никто не прочитает, даже если она под напряжением.</p>
+        <p>Поэтому в шасси TATLIN.AFA два контроллера, и на созвонах постоянно звучат слова, которые описывают их совместную работу: «Active-Active», «интерконнект», «зеркалирование кэша», «failover». За этими словами стоят три вопроса: как два контроллера делят работу, что они передают друг другу и что происходит, когда один из них отказывает.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Контроллер хранения — отдельный компьютер в шасси, который принимает запросы хостов и работает с накопителями; в TATLIN.AFA их два, верхний и нижний (<a href="02-afa-tour.html">глава 2</a>). Кэш-память СХД — область оперативной памяти контроллера, где лежат принятые от хоста данные: хост получает ответ, как только запись попала в кэш, а на накопители она уходит позже (<a href="04-memory-cache.html">глава 4</a>). RDMA — способ передачи, при котором данные перемещаются из памяти одного компьютера прямо в память другого без участия их процессоров (<a href="07-network-cards.html">глава 7</a>). Доступность — доля времени, когда система работает, и 99,999 % банка означают около 5 минут простоя в год (<a href="01-storage-basics.html">глава 1</a>); резервирование N+1 добавляет к необходимым модулям один запасной (<a href="09-power.html">глава 9</a>).</p>
+        </div>
+
+        <h2>Где система может сломаться целиком</h2>
+        <p>Любая система состоит из деталей, и каждая деталь когда-нибудь отказывает. Вопрос в том, что происходит с системой в этот момент. <strong>Единая точка отказа</strong> (single point of failure, SPOF) — компонент или соединение, отказ которого останавливает всю систему; так её определяет словарь SNIA. Если в сервере один блок питания, этот блок и есть единая точка отказа: он сломался — сервер погас.</p>
+        <p>Противоположное свойство называется <strong>отказоустойчивостью</strong> (fault tolerance): это способность системы продолжать работу, возможно с меньшей производительностью, когда один или несколько её компонентов отказали. SNIA описывает и типовой рецепт для СХД: каждый компонент, отказ которого остановил бы систему, ставят в нескольких экземплярах и добавляют механизм, который передаёт работу отказавшего компонента исправному. Резервирование N+1 из прошлой главы — частный случай этого рецепта. Как бытовая аналогия подойдёт самолёт с двумя двигателями: отказ одного не роняет самолёт, но дальше он летит на втором и до ремонта лишён запаса.</p>
+        <p>Даташит TATLIN.AFA формулирует результат одной фразой: «за счет резервирования всех компонентов в системе традиционно отсутствует единая точка отказа» (с. 1). Презентация перечисляет, что именно задублировано: ключевые компоненты, батареи, системные накопители, и всё это с горячей заменой (слайд 17). Если пройти по карте шасси из главы 2, получится такая картина.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Компонент</th><th>Сколько в шасси</th><th>Что, если откажет один</th></tr></thead>
+            <tbody>
+              <tr><td>Блок питания</td><td>2, схема 1+1</td><td>Второй блок питает всё шасси (глава 9)</td></tr>
+              <tr><td>Батарейный модуль</td><td>2, каждый держит весь кэш</td><td>Вторая батарея защищает кэш обоих контроллеров (глава 9)</td></tr>
+              <tr><td>Системный накопитель</td><td>задублирован (слайд 17)</td><td>Работает второй</td></tr>
+              <tr><td>Контроллер хранения</td><td>2</td><td>Второй контроллер берёт на себя всю работу — об этом глава</td></tr>
+              <tr><td>Накопители с данными</td><td>24, каждый доступен обоим контроллерам</td><td>Отказ контроллера не отрезает ни один накопитель</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <figure class="photo">
+          <img src="images/afa-rear-redundancy.jpg" alt="Тыльная сторона TATLIN.AFA прямо: слева два одинаковых блока питания друг над другом, справа два одинаковых контроллера, нижний перевёрнут" loading="lazy">
+          <figcaption>Слайд YADRO называется «Резервирование ключевых компонентов». На что смотреть: всё, что видно сзади, существует в двух экземплярах — два блока питания слева и два контроллера справа, у каждого свои слоты и своя центральная панель. Связь между контроллерами снаружи не видна: она проходит внутри шасси.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 20</span></figcaption>
+        </figure>
+        <p>Последняя строка таблицы важнее, чем кажется. Два контроллера ничего не дают, если накопители с данными подключены только к одному из них: отказал этот контроллер — и данные недоступны, хотя второй контроллер исправен. Поэтому первый из принципов платформы TATLIN.X на слайде 17 звучит так: «Все диски доступны обоим контроллерам».</p>
+        <figure class="photo">
+          <img src="images/afa-front-drive-bays.jpg" alt="Фрагмент лицевой стороны TATLIN.AFA без безеля: ряд вертикальных отсеков с накопителями, над каждым номер и зелёный индикатор" loading="lazy">
+          <figcaption>На что смотреть: накопители стоят в одном общем ряду отсеков на лицевой стороне, а не в отдельных ячейках «для верхнего» и «для нижнего» контроллера. По презентации каждый из них доступен обоим контроллерам (слайд 17).
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 10</span></figcaption>
+        </figure>
+
+        <h3>Один накопитель, два входа</h3>
+        <p>Как один накопитель подключить к двум компьютерам сразу, показано в главе 8: двухпортовый NVMe-накопитель делит свои четыре линии PCIe на два независимых подключения по две линии, и каждое подключение ведёт к своему контроллеру.</p>
+        <p>Цена такого решения — половина линий на каждый контроллер. Подключение Gen5 x2 даёт половину того, что x4 из главы 5: около 7,88 ГБ/с в каждую сторону вместо 15,75 ГБ/с. Зато если один контроллер отказал, его порт накопителя просто замолкает, а второй порт продолжает работать. Модель накопителей, которые YADRO ставит в TATLIN.AFA, даташит не называет, поэтому двухпортовая схема здесь — общий принцип, а не описание детали TATLIN.AFA (в карточке банка стоят накопители U.2 из главы 8). Сама YADRO сообщает лишь результат: все диски доступны обоим контроллерам.</p>
+
+        <h2>Два контроллера как один кластер</h2>
+        <p>Два контроллера с общими накопителями образуют <strong>кластер</strong> — группу компьютеров, связанных между собой быстрым каналом и работающих вместе ради надёжности, доступности или производительности; по определению SNIA такие компьютеры обычно делят общее хранилище и запускают специальную программу, которая согласует их действия. Для хоста кластер выглядит одной СХД, хотя внутри работают два независимых компьютера. Главный вопрос кластера — как два контроллера делят работу, пока оба исправны. Ответов три.</p>
+        <p>Самый простой ответ — <strong>Active-Passive</strong>: один контроллер обслуживает все запросы, а второй включён, готов к работе, но ничего не делает, пока первый исправен. SNIA называет такой второй компонент hot standby, «горячим резервом». Схема надёжна и проста, но половина купленного железа большую часть времени простаивает: процессоры, память и порты второго контроллера ждут аварии.</p>
+        <p>Второй ответ — <strong>Active-Active</strong>: оба контроллера одновременно обслуживают запросы, а при отказе одного второй забирает себе всю работу. Определение SNIA приводит именно этот пример: два контроллера, подключённые к одним и тем же накопителям, переносят отказ лучше, чем один. Но «оба работают» можно устроить по-разному, и отсюда берутся две разновидности Active-Active.</p>
+        <p>В асимметричном варианте у каждой порции данных хоста есть контроллер-владелец. Запрос можно прислать в любой контроллер, но если он пришёл не к владельцу, контроллер пересылает его владельцу через внутренний канал между контроллерами, и обработка идёт там. NetApp описывает так свои массивы E-Series и прямо называет цену: запрос, присланный не владельцу, обслуживается медленнее, поэтому производительность для хоста неодинакова на разных контроллерах. Чтобы хост не платил эту цену, СХД сообщает ему, какой контроллер для каких данных выгоднее; в стандартах подключения хостов этот механизм называется ALUA (asymmetric logical unit access, асимметричный доступ к логическому устройству; логическим устройством эти стандарты называют выделенную хосту ёмкость).</p>
+        <p>В симметричном варианте, <strong>Symmetric Active-Active</strong>, владельцев нет: любой контроллер обслуживает любые данные одинаково быстро. В формулировке NetApp это «полностью симметричная архитектура, в которой производительность одинакова на всех портах и контроллерах». TATLIN.AFA работает именно так. В даташите это записано как «2 контроллера хранения в режиме работы Symmetric Active-Active без привязки ресурса к определенному контроллеру» (с. 1); ресурсом в TATLIN называют ёмкость, выделенную хосту. В презентации тот же принцип вынесен в заголовок «Честный кластер» (слайд 27).</p>
+        <figure class="diagram" style="--svg-min: 1280px">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:10-dual-controllers-1 -->
+<svg viewBox="0 0 1280 456" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="10-dual-controllers-1-title 10-dual-controllers-1-desc" id="d-10-dual-controllers-1-root">
+<title id="10-dual-controllers-1-title">Три способа поделить работу между контроллерами</title>
+<desc id="10-dual-controllers-1-desc">Сравнение Active-Passive, асимметричного Active-Active, в котором запрос к чужим данным пересылается контроллеру-владельцу, и симметричного Active-Active, в котором оба контроллера одинаково обслуживают любые данные.</desc>
+<defs>
+      <style>
+      #d-10-dual-controllers-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-10-dual-controllers-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-10-dual-controllers-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-10-dual-controllers-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-10-dual-controllers-1-10-dual-controllers-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-10-dual-controllers-1-10-dual-controllers-1-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-10-dual-controllers-1-10-dual-controllers-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-10-dual-controllers-1-10-dual-controllers-1-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="24" width="400" height="408" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="28" width="94" height="12" rx="2" fill="#f5f5f5"/>
+<text x="83.2" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ACTIVE-PASSIVE</text>
+<rect x="440" y="24" width="400" height="408" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="452" y="28" width="178" height="12" rx="2" fill="#f5f5f5"/>
+<text x="541.2" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ACTIVE-ACTIVE · АСИММЕТРИЧНЫЙ</text>
+<rect x="856" y="24" width="400" height="408" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="868" y="28" width="145" height="12" rx="2" fill="#f5f5f5"/>
+<text x="940.4" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">SYMMETRIC ACTIVE-ACTIVE</text>
+<path d="M 196,120 V 144 Q 196,152 188,152 H 120 Q 112,152 112,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 112,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 336,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 612,120 V 144 Q 612,152 604,152 H 536 Q 528,152 528,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 668,120 V 144 Q 668,152 676,152 H 744 Q 752,152 752,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 680,224 H 604" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow-accent)"/>
+<path d="M 528,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 1028,120 V 144 Q 1028,152 1020,152 H 952 Q 944,152 944,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 1084,120 V 144 Q 1084,152 1092,152 H 1160 Q 1168,152 1168,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 944,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<path d="M 1168,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-1-10-dual-controllers-1-arrow)"/>
+<rect x="609.8" y="205" width="60.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="640" y="214" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПЕРЕСЫЛКА</text>
+<rect x="136" y="56" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="136" y="56" width="176" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="144" y="64" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="159.4" y="73" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="224.0" y="96.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="224.0" y="111.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер БД</text>
+<rect x="40" y="192" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="192" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="48" y="200" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="63.4" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="112.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер A</text>
+<text x="112.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">обслуживает всё</text>
+<rect x="264" y="192" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="264" y="192" width="144" height="64" rx="6" fill="#f5f5f5" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="272" y="200" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="287.4" y="209" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="336.0" y="232.0" fill="#7a8399" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="336.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ждёт отказа A</text>
+<rect x="40" y="320" width="368" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="320" width="368" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="48" y="328" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="63.4" y="337" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="224.0" y="360.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="224.0" y="375.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">данные хоста</text>
+<text x="224" y="412" fill="#4f5d75" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle">Работает один, второй ждёт</text>
+<rect x="552" y="56" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="552" y="56" width="176" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="560" y="64" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="575.4" y="73" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="640.0" y="96.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="640.0" y="111.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер БД</text>
+<rect x="456" y="192" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="456" y="192" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="464" y="200" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="479.4" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="528.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер A</text>
+<text x="528.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">владелец данных</text>
+<rect x="680" y="192" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="680" y="192" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="688" y="200" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="703.4" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="752.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="752.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">пересылает A</text>
+<rect x="456" y="320" width="368" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="456" y="320" width="368" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="464" y="328" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="479.4" y="337" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="640.0" y="360.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="640.0" y="375.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">данные хоста</text>
+<text x="640" y="412" fill="#4f5d75" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle">Работают оба, у данных есть владелец</text>
+<rect x="968" y="56" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="968" y="56" width="176" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="976" y="64" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="991.4" y="73" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="1056.0" y="96.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="1056.0" y="111.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер БД</text>
+<rect x="872" y="192" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="872" y="192" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="880" y="200" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="895.4" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="944.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер A</text>
+<text x="944.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">любые данные</text>
+<rect x="1096" y="192" width="144" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="1096" y="192" width="144" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="1104" y="200" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="1119.4" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="1168.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="1168.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">любые данные</text>
+<rect x="872" y="320" width="368" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="872" y="320" width="368" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="880" y="328" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="895.4" y="337" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="1056.0" y="360.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="1056.0" y="375.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">данные хоста</text>
+<text x="1056" y="412" fill="#4f5d75" font-size="12" font-family="'Geist', sans-serif" text-anchor="middle">Работают оба на равных</text>
+</svg>
+<!-- /DIAGRAM:10-dual-controllers-1 -->
+          </div>
+          <figcaption>Три способа поделить работу: в Active-Passive второй контроллер ждёт, в асимметричном Active-Active запрос к чужим данным пересылается владельцу, в Symmetric Active-Active оба контроллера обслуживают любые данные.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,24,400,408"><strong>Active-Passive.</strong> Один контроллер обслуживает все запросы, второй включён и готов к работе, но ничего не делает, пока первый исправен. Схема надёжна и проста, но половина купленного железа большую часть времени простаивает.</li>
+            <li data-box="440,24,400,408"><strong>Асимметричный Active-Active.</strong> Оба контроллера принимают запросы, но у каждой порции данных есть контроллер-владелец. Так NetApp описывает свои массивы E-Series и прямо называет цену: производительность для хоста на разных контроллерах неодинакова.</li>
+            <li data-box="856,24,400,408"><strong>Symmetric Active-Active.</strong> Владельцев нет, любой контроллер обслуживает любые данные одинаково быстро. Так работает TATLIN.AFA: в даташите это «без привязки ресурса к определенному контроллеру» (с. 1), в презентации — «Честный кластер» (слайд 27).</li>
+            <li data-box="38,190,148,68"><strong>Контроллер A.</strong> Через него идут все запросы хоста к накопителям. Пока он исправен, вся нагрузка лежит на одном компьютере; при его отказе работу забирает контроллер B.</li>
+            <li data-box="262,190,148,68"><strong>Контроллер B, hot standby.</strong> SNIA называет такой компонент «горячим резервом»: он включён и подключён к тем же накопителям, поэтому может сразу принять работу. Его процессоры, память и порты при этом ждут аварии.</li>
+            <li data-box="38,318,372,68"><strong>Накопители.</strong> Подключены к обоим контроллерам, иначе резерв бесполезен: отказ единственного подключённого контроллера отрезал бы данные, хотя второй исправен. Пунктир к B — подключение, которое ждёт своей очереди.</li>
+            <li data-box="550,54,180,68"><strong>Хост.</strong> Может прислать запрос в любой контроллер, но выгоднее — владельцу данных. Какой контроллер для каких данных выгоднее, СХД сообщает хосту механизмом ALUA (asymmetric logical unit access).</li>
+            <li data-box="454,190,148,68"><strong>Контроллер A, владелец.</strong> Обрабатывает все запросы к своим данным: и пришедшие к нему напрямую, и пересланные контроллером B. Быстрее всего обслуживаются первые.</li>
+            <li data-box="678,190,148,68"><strong>Контроллер B.</strong> Принял запрос к данным, которыми владеет A, и сам его не обрабатывает, а передаёт владельцу. Сервер БД, который по ошибке настройки или после сбоя шлёт запросы сюда, получает лишнюю пересылку на каждой операции.</li>
+            <li data-box="603,202,76,30"><strong>Пересылка.</strong> Запрос идёт владельцу по каналу между контроллерами — интерконнекту (раздел «Что идёт по интерконнекту»). Это третий вид трафика интерконнекта, и бывает он только в асимметричных системах.</li>
+            <li data-box="966,54,180,68"><strong>Хост.</strong> Ему неважно, через какой контроллер пришёл запрос, поэтому нагрузку <code>db-proc-01</code> можно распределять по портам обоих контроллеров, не думая о владельцах.</li>
+            <li data-box="870,190,148,68"><strong>Контроллер A.</strong> Обслуживает любой запрос сам, без пересылки соседу. Поэтому по интерконнекту в такой схеме идут только копии записей и служебные сообщения.</li>
+            <li data-box="1094,190,148,68"><strong>Контроллер B.</strong> Равноправен с A: в формулировке NetApp это «полностью симметричная архитектура, в которой производительность одинакова на всех портах и контроллерах». При отказе одного из них второй забирает всю работу.</li>
+            <li data-box="870,318,372,68"><strong>Накопители.</strong> Все 24 доступны обоим контроллерам — первый принцип платформы TATLIN.X на слайде 17. Без этого симметричная работа невозможна: каждый контроллер должен дотягиваться до любых данных.</li>
+          </ul>
+        </figure>
+        <p>Для банка разница между вариантами измеряется в задержке. В асимметричной схеме сервер БД, который по ошибке настройки или после сбоя отправляет запросы не тому контроллеру, получает лишнюю пересылку на каждой операции. В симметричной схеме неважно, через какой контроллер пришёл запрос, поэтому нагрузку <code>db-proc-01</code> можно распределять по портам обоих контроллеров, не думая о владельцах.</p>
+
+        <h2>Что идёт по интерконнекту</h2>
+        <p>Чтобы работать как одна система, контроллеры должны постоянно обмениваться данными. <strong>Интерконнект</strong> (interconnect) в общем смысле — физическое соединение, через которое элементы системы связываются между собой; в разговорах о СХД так называют выделенный канал между контроллерами. По нему идут три вида трафика. Первый — копии записываемых данных для второго контроллера, о них следующий раздел. Второй — служебные сообщения, которыми программы двух контроллеров согласуют свои действия: та самая координация, без которой, по SNIA, кластер не работает. Третий бывает только в асимметричных системах: пересланные владельцу запросы, у NetApp они идут «через каналы интерконнекта контроллеров».</p>
+        <p>У TATLIN.AFA интерконнект описан в даташите строкой «Интерконнект контроллеров хранения: RDMA 200 Гб/с» (с. 5), а в презентации добавлено, что «все кластерные соединения внутри шасси» (слайд 18). Что именно TATLIN.AFA передаёт по этому каналу, в материалах YADRO не расписано. В двухконтроллерных СХД вообще RDMA хорошо подходит для копий кэша: данные ложатся прямо в память соседнего контроллера, и процессор соседа не тратит время на их приём. Отсутствие внешних кабелей, которое было видно на экскурсии в главе 2, — тоже часть надёжности: кабель между контроллерами нельзя случайно выдернуть.</p>
+        <p>Запас канала можно оценить сверху, если принять допущение: система копирует каждую запись во второй контроллер, как принято в двухконтроллерных СХД. Тогда, даже если все 200 000 операций в секунду по 8 КБ банка окажутся записями, копировать придётся 200 000 × 8 КБ = 1,6 ГБ/с, то есть 12,8 Гбит/с. Это около 6,4 % от 200 Гбит/с, так что при таком допущении канал между контроллерами не стал бы узким местом для базы процессинга.</p>
+
+        <h2>Зачем кэш записи хранится дважды</h2>
+        <p>В главе 4 запись подтверждалась хосту, как только данные легли в кэш, а на накопители они уходили позже. Если в промежутке откажет контроллер, данные, на которые сервер уже получил ответ «записано», исчезнут вместе с его памятью. Батареи из главы 9 от этого не спасают: они защищают от пропадания питания, а не от отказа самого контроллера. SNIA прямо называет этот риск: приложение уже действует, считая запись завершённой, и сбой до того, как данные дошли до энергонезависимого носителя, оставляет на накопителях не то, на что приложение опиралось.</p>
+        <p>Решение — <strong>зеркалирование кэша</strong> (cache mirroring): каждая запись, принятая одним контроллером, копируется в кэш второго контроллера, и хост получает ответ только после того, как копия появилась. В документации IBM о кэше SAN Volume Controller это сформулировано без оговорок: прежде чем кэш вернёт хосту завершение операции, запись должна быть зеркалирована в партнёрский узел, и только когда партнёр подтвердил копию, операция завершается для хоста. Последовательность выглядит так.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:10-dual-controllers-2 -->
+<svg viewBox="0 0 960 436" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="10-dual-controllers-2-title 10-dual-controllers-2-desc" id="d-10-dual-controllers-2-root">
+<title id="10-dual-controllers-2-title">Запись с зеркалированием кэша: общий принцип</title>
+<desc id="10-dual-controllers-2-desc">Хост отправляет запись контроллеру A; контроллер A кладёт данные в свой кэш, копирует их по интерконнекту в кэш контроллера B, получает подтверждение копии и только после этого отвечает хосту, а на накопители данные уходят позже.</desc>
+<defs>
+      <style>
+      #d-10-dual-controllers-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-10-dual-controllers-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-10-dual-controllers-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-10-dual-controllers-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-10-dual-controllers-2-10-dual-controllers-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-10-dual-controllers-2-10-dual-controllers-2-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-10-dual-controllers-2-10-dual-controllers-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-10-dual-controllers-2-10-dual-controllers-2-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="104" y1="88" x2="104" y2="420" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="360" y1="88" x2="360" y2="420" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="616" y1="88" x2="616" y2="420" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="856" y1="88" x2="856" y2="420" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="100" y="124" width="8" height="208" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="356" y="124" width="8" height="280" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="612" y="220" width="8" height="60" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="852" y="392" width="8" height="20" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<path d="M 108,136 H 352" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-2-10-dual-controllers-2-arrow)"/>
+<path d="M 364,168 H 404 Q 412,168 412,176 V 184 Q 412,192 404,192 H 368" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-2-10-dual-controllers-2-arrow)"/>
+<path d="M 364,232 H 608" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-2-10-dual-controllers-2-arrow-accent)"/>
+<path d="M 612,268 H 368" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-10-dual-controllers-2-10-dual-controllers-2-arrow)"/>
+<path d="M 356,320 H 112" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-10-dual-controllers-2-10-dual-controllers-2-arrow-accent)"/>
+<path d="M 364,400 H 848" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-10-dual-controllers-2-10-dual-controllers-2-arrow-open)"/>
+<rect x="183.0" y="117" width="94.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="230" y="126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · ЗАПИСЬ 8 КБ</text>
+<rect x="435.8" y="175" width="88.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="184" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · В СВОЙ КЭШ</text>
+<rect x="438.2" y="213" width="99.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="488" y="222" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · КОПИЯ · RDMA</text>
+<rect x="443.8" y="249" width="88.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="488" y="258" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 · КОПИЯ ЕСТЬ</text>
+<rect x="187.8" y="301" width="88.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="232" y="310" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5 · «ЗАПИСАНО»</text>
+<rect x="435.4" y="381" width="105.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="488" y="390" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6 · ПОЗЖЕ, В ФОНЕ</text>
+<rect x="24" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="24" y="24" width="160" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="32" y="32" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="47.4" y="41" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="104.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="104.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер БД</text>
+<rect x="280" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="280" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="288" y="32" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="308.6" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL A</text>
+<text x="360.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер A</text>
+<text x="360.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш A</text>
+<rect x="536" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="536" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="544" y="32" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="564.6" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL B</text>
+<text x="616.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="616.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш B</text>
+<rect x="776" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="776" y="24" width="160" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="784" y="32" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="799.4" y="41" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="856.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="856.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">NVMe SSD</text>
+</svg>
+<!-- /DIAGRAM:10-dual-controllers-2 -->
+          </div>
+          <figcaption>Общий принцип двухконтроллерных СХД — запись с зеркалированием кэша: ответ «записано» уходит хосту только после того, как копия данных появилась в кэше второго контроллера; на накопители данные уходят позже.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="22,22,164,400"><strong>Хост.</strong> Сервер БД, например <code>db-proc-01</code>. Для него запись завершена только в момент ответа «записано»; то, что происходит после, он уже не ждёт.</li>
+            <li data-box="278,22,164,400"><strong>Контроллер A.</strong> Принял запись и ведёт её до конца: держит в своём кэше, отправляет копию, отвечает хосту и позже пишет на накопители. Длинная полоса активности показывает, что он занят во всех шести шагах.</li>
+            <li data-box="534,22,164,400"><strong>Контроллер B.</strong> Партнёр, в кэше которого лежит копия записи. Если A откажет, именно B дописывает эти данные на накопители и завершает незаконченные операции записи.</li>
+            <li data-box="774,22,164,400"><strong>Накопители.</strong> Получают данные последними, уже после ответа хосту. До этого момента запись существует только в двух кэшах — A и B.</li>
+          </ul>
+          <ol class="diagram-steps">
+            <li data-box="106,114,250,26;354,122,12,24"><strong>Хост отправляет запись 8 КБ.</strong> Сервер БД передаёт контроллеру A данные одной операции; 8 КБ — размер операции в профиле банка. Пока ответ не пришёл, операция для сервера не завершена и ждёт.</li>
+            <li data-box="362,164,166,32"><strong>Контроллер A кладёт данные в свой кэш.</strong> Запись попадает в оперативную память контроллера, как в главе 4. Ответить хосту сразу нельзя: при отказе A данные исчезли бы вместе с его памятью, а батареи из главы 9 от отказа контроллера не спасают.</li>
+            <li data-box="362,210,250,54;610,218,12,64"><strong>Копия уходит в кэш B и подтверждается.</strong> A передаёт те же данные по интерконнекту в кэш контроллера B, и B отвечает, что копия есть. У TATLIN.AFA канал — RDMA 200 Гб/с, данные ложатся прямо в память соседа; передача и ответ B прибавляются к задержке каждой записи.</li>
+            <li data-box="110,298,250,26"><strong>Хост получает ответ «записано».</strong> Ответ уходит только после подтверждения копии, как требует документация IBM о кэше SAN Volume Controller. Откажи A до этого шага, запись для хоста не завершена; после — копия уже лежит в кэше B.</li>
+            <li data-box="362,378,490,26;850,388,12,24"><strong>Данные позже уходят на накопители.</strong> A пишет их в фоне, хост этого уже не ждёт. Когда данные надёжно легли на накопители, место под копию в кэше B освобождается.</li>
+          </ol>
+        </figure>
+        <p>Теперь отказ одного контроллера в любой момент не теряет ни одной записи, о которой хост знает. Если контроллер A отказал до шага 5, хост не получил ответа, и запись для него не завершена. Если после шага 5, копия уже лежит в кэше контроллера B. NetApp описывает результат для E-Series так: при отказе одного контроллера другой может завершить все незаконченные операции записи. Копия не живёт вечно: когда данные надёжно легли на накопители, место под неё во втором кэше освобождается, как описано в той же документации IBM.</p>
+        <p>У зеркалирования есть цена: к времени ответа на каждую запись добавляется передача по интерконнекту и ответ второго контроллера. Поэтому скорость интерконнекта прямо входит в задержку каждой записи. Сам канал у TATLIN.AFA по даташиту — RDMA 200 Гб/с; порядок работы с кэшем в материалах YADRO не описан, и выше приведён общий принцип двухконтроллерных СХД.</p>
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Считать, что батареи и зеркалирование кэша — две защиты от одного и того же. Батареи спасают кэш, когда пропало питание всего шасси, а оба контроллера исправны. Зеркалирование спасает кэш, когда отказал один контроллер, а питание в порядке. Отказоустойчивой система становится, только когда есть обе защиты.</p>
+        </div>
+
+        <h2>Failover глазами сервера банка</h2>
+        <p>Когда контроллер всё-таки отказывает, наступает <strong>failover</strong> — автоматическая замена отказавшего компонента исправным, равноценным ему. SNIA уточняет, что чаще всего термин применяют к контроллерам, подключённым к одним и тем же накопителям и хостам: один контроллер отказал, и выживший берёт на себя его нагрузку. В двухконтроллерной СХД failover складывается из трёх действий. Выживший контроллер узнаёт об отказе соседа. Он дописывает на накопители данные из зеркальной копии кэша отказавшего контроллера. И он начинает обслуживать все запросы, которые раньше шли через соседа.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:10-dual-controllers-3 -->
+<svg viewBox="0 0 960 432" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="10-dual-controllers-3-title 10-dual-controllers-3-desc" id="d-10-dual-controllers-3-root">
+<title id="10-dual-controllers-3-title">Failover в двухконтроллерной СХД</title>
+<desc id="10-dual-controllers-3-desc">Общий принцип: до отказа хост работает с обоими контроллерами, а двухпортовый накопитель подключён к каждому своим портом; после отказа контроллера A хост работает только через контроллер B, который обслуживает все данные и хранит копию кэша A.</desc>
+<defs>
+      <style>
+      #d-10-dual-controllers-3-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-10-dual-controllers-3-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-10-dual-controllers-3-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-10-dual-controllers-3-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-10-dual-controllers-3-10-dual-controllers-3-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-10-dual-controllers-3-10-dual-controllers-3-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-10-dual-controllers-3-10-dual-controllers-3-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-10-dual-controllers-3-10-dual-controllers-3-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="24" width="444" height="384" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="28" width="66" height="12" rx="2" fill="#f5f5f5"/>
+<text x="69.2" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ДО ОТКАЗА</text>
+<rect x="492" y="24" width="444" height="384" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="504" y="28" width="162" height="12" rx="2" fill="#f5f5f5"/>
+<text x="584.8" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ПОСЛЕ ОТКАЗА КОНТРОЛЛЕРА A</text>
+<path d="M 214,120 V 144 Q 214,152 206,152 H 128 Q 120,152 120,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow)"/>
+<path d="M 278,120 V 144 Q 278,152 286,152 H 364 Q 372,152 372,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow)"/>
+<path d="M 204,224 H 288" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-start="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow-start)" marker-end="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow)"/>
+<path d="M 120,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow)"/>
+<path d="M 372,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow)"/>
+<path d="M 746,120 V 144 Q 746,152 754,152 H 832 Q 840,152 840,160 V 188" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow)"/>
+<path d="M 840,256 V 316" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-10-dual-controllers-3-10-dual-controllers-3-arrow)"/>
+<rect x="207.4" y="205" width="77.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="246" y="214" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ИНТЕРКОННЕКТ</text>
+<rect x="132.2" y="281" width="43.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="154" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПОРТ 1</text>
+<rect x="316.2" y="281" width="43.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="338" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПОРТ 2</text>
+<rect x="784.2" y="281" width="43.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="806" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПОРТ 2</text>
+<rect x="158" y="56" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="158" y="56" width="176" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="166" y="64" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="181.4" y="73" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="246.0" y="96.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="246.0" y="111.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер БД</text>
+<rect x="40" y="192" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="192" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="48" y="200" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="68.6" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL A</text>
+<text x="120.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер A</text>
+<text x="120.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш A + копия B</text>
+<rect x="292" y="192" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="292" y="192" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="300" y="200" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="320.6" y="209" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL B</text>
+<text x="372.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="372.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш B + копия A</text>
+<rect x="40" y="320" width="412" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="320" width="412" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="48" y="328" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="63.4" y="337" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="246.0" y="360.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Двухпортовый накопитель</text>
+<text x="246.0" y="375.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">порт на каждый контроллер</text>
+<rect x="626" y="56" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="626" y="56" width="176" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="634" y="64" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="649.4" y="73" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="714.0" y="96.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="714.0" y="111.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер БД</text>
+<rect x="508" y="192" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="508" y="192" width="160" height="64" rx="6" fill="#f5f5f5" stroke="#7a8399" stroke-width="1" stroke-dasharray="4,3"/>
+<rect x="516" y="200" width="41" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="536.6" y="209" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL A</text>
+<text x="588.0" y="232.0" fill="#7a8399" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер A</text>
+<text x="588.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">отказал</text>
+<rect x="760" y="192" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="760" y="192" width="160" height="64" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="768" y="200" width="41" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="788.6" y="209" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL B</text>
+<text x="840.0" y="232.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="840.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">всё + копия A</text>
+<rect x="508" y="320" width="412" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="508" y="320" width="412" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="516" y="328" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="531.4" y="337" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="714.0" y="360.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Двухпортовый накопитель</text>
+<text x="714.0" y="375.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">порт на каждый контроллер</text>
+</svg>
+<!-- /DIAGRAM:10-dual-controllers-3 -->
+          </div>
+          <figcaption>Общий принцип в двухконтроллерной СХД: до отказа хост работает с обоими контроллерами, а двухпортовый накопитель подключён к каждому своим портом; после отказа контроллера A все запросы и копия его кэша оказываются у контроллера B, а накопители доступны через второй порт.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,24,444,384"><strong>До отказа.</strong> Оба контроллера обслуживают запросы, и каждый держит в кэше копию записей соседа. Система работает с запасом: отказ любого одного контроллера она переживёт.</li>
+            <li data-box="492,24,444,384"><strong>После отказа контроллера A.</strong> Наступил failover: выживший контроллер узнал об отказе соседа, дописал на накопители данные из зеркальной копии и обслуживает все запросы. Запаса больше нет, пока A не заменят.</li>
+            <li data-box="156,54,180,68"><strong>Хост.</strong> Отправляет запросы в порты обоих контроллеров. Какой маршрут использовать, решает программа подключения на самом хосте.</li>
+            <li data-box="38,190,164,68"><strong>Контроллер A.</strong> Держит в кэше свои принятые записи и копию записей B. Поэтому отказ B не теряет ни одной записи, на которую хост уже получил ответ.</li>
+            <li data-box="290,190,164,68"><strong>Контроллер B.</strong> Зеркальная пара A: свой кэш плюс копия записей A. Именно эта копия понадобится, если A откажет.</li>
+            <li data-box="203,202,86,30"><strong>Интерконнект.</strong> По нему идут копии записей и служебные сообщения, которыми контроллеры согласуют действия. У TATLIN.AFA это RDMA 200 Гб/с, и все кластерные соединения проходят внутри шасси.</li>
+            <li data-box="108,262,72,48"><strong>Порт 1.</strong> Двухпортовый NVMe-накопитель делит четыре линии PCIe на два подключения по две (глава 8); это подключение ведёт к контроллеру A. Gen5 x2 даёт около 7,88 ГБ/с в каждую сторону.</li>
+            <li data-box="312,262,72,48"><strong>Порт 2.</strong> Второе, независимое подключение того же накопителя, к контроллеру B. Цена схемы — половина линий на каждый контроллер, зато отказ одного контроллера не отрезает накопитель.</li>
+            <li data-box="38,318,416,68"><strong>Двухпортовый накопитель.</strong> Общий принцип, а не описание детали TATLIN.AFA: модель накопителей даташит не называет. YADRO сообщает лишь результат — все диски доступны обоим контроллерам.</li>
+            <li data-box="624,54,180,68"><strong>Хост после отказа.</strong> Должен перестать слать запросы в порты A и перейти на порты B; пока программа подключения не решила, что старый маршрут мёртв, операции ждут. В случае из базы знаний Dell эта пауза длилась 35 секунд из-за стандартных таймеров на хостах.</li>
+            <li data-box="506,190,164,68"><strong>Отказавший контроллер A.</strong> Его память больше никто не прочитает, но потерь нет: всё, на что хост получил ответ, лежит в копии у B. После замены СХД обычно возвращает ему его долю нагрузки.</li>
+            <li data-box="758,190,164,68"><strong>Контроллер B за двоих.</strong> Дописывает на накопители данные из копии кэша A и обслуживает все запросы. Скорость может снизиться; на этот случай даташит TATLIN.AFA упоминает режим гарантированной производительности.</li>
+            <li data-box="780,262,72,48"><strong>Работает только порт 2.</strong> Порт накопителя, который вёл к A, просто замолк, а второй продолжает работать. Поэтому данные остаются доступны через B.</li>
+          </ul>
+        </figure>
+        <p>Хосту в это время нужно перестать отправлять запросы в порты отказавшего контроллера и перейти на порты выжившего. Это делает программа подключения на самом хосте, и пока она не решила, что старый маршрут мёртв, операции ждут. Отсюда первое, что чувствует сервер банка: короткая пауза ввода-вывода. Её длительность во многом задают настройки хоста. В базе знаний Dell для массивов PowerVault ME4 и ME5 описан случай, когда серверы при failover контроллера видели паузу в 35 секунд, и причина была в стандартных значениях таймеров на хостах; Dell рекомендует уменьшить эти значения и проверить результат в своей среде.</p>
+        <p>Для банка такие цифры легко перевести в его требование. 99,999 % — это около 315 секунд простоя в год, и одна пауза в 35 секунд съедает примерно 11 % годового запаса. Поэтому при внедрении настраивают не только СХД, но и серверы <code>db-proc-01</code> и <code>db-proc-02</code>, а время переключения проверяют тестовым отказом.</p>
+        <p>Второе, что может почувствовать сервер, — скорость. Определение отказоустойчивости у SNIA не зря содержит оговорку «возможно, с меньшей производительностью»: после failover работу двух контроллеров делает один. Даташит TATLIN.AFA упоминает на этот случай «режим гарантированной производительности, поддерживающий стабильные показатели в случае отказа одного из контроллеров» (с. 1). Третье — то, чего сервер почувствовать не должен: потери данных, на которые он уже получил ответ «записано». В двухконтроллерных СХД именно ради этого кэш и зеркалируют.</p>
+        <p>После того как отказавший контроллер заменили, двухконтроллерная СХД, по описанию SNIA, обычно возвращает ему его долю нагрузки и снова получает запас на случай отказа. До этого момента СХД работает без запаса: следующий отказ контроллера остановит доступ, как и в случае с блоками питания из главы 9.</p>
+
+        <h2>Схема работы в карточке инсталляции</h2>
+        <p>В карточке инсталляции банка (в последний раз она обновлялась в главе 9, где уточнены блоки питания и батареи) появились строки о совместной работе контроллеров. Сами контроллеры записаны в карточку ещё в главе 2; теперь к ним добавлено, как они делят работу.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Режим работы контроллеров</td><td>2 контроллера, Symmetric Active-Active, без привязки ресурса к контроллеру</td><td>Оба контроллера обслуживают базу процессинга одновременно и одинаково быстро; запросы <code>db-proc-01</code> можно распределять по портам обоих</td></tr>
+              <tr><td>Интерконнект</td><td>RDMA 200 Гбит/с, внутри шасси</td><td>Контроллеры связаны внутри шасси, без внешних кабелей; если система копирует каждую запись в соседний контроллер, то даже при 200 000 записей по 8 КБ канал был бы загружен примерно на 6,4 %</td></tr>
+              <tr><td>Кэш записи</td><td>Зеркалирован в оба контроллера (общий принцип двухконтроллерных СХД; в материалах YADRO не описан)</td><td>По общему принципу отказ любого контроллера не теряет записи, на которые сервер уже получил ответ: выживший контроллер дописывает их из копии и продолжает работу. Как это устроено в TATLIN.AFA, стоит уточнить у YADRO</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Отказоустойчивость строится по одному рецепту: найти все единые точки отказа и для каждой поставить второй экземпляр и механизм передачи работы. В TATLIN.AFA задублировано всё: блоки питания, батареи, системные накопители и сами контроллеры, а каждый накопитель доступен обоим контроллерам; у NVMe-накопителей это обычно делают двумя портами по две линии PCIe. Два контроллера образуют кластер, и в варианте Symmetric Active-Active оба обслуживают любые данные на равных, без владельцев и без пересылки запросов друг другу.</p>
+        <p>Цену кластера тоже стоит запомнить. В двухконтроллерных СХД каждая запись сначала копируется по интерконнекту в кэш соседа и только потом получает ответ «записано»; это добавляет немного к задержке, но гарантирует, что отказ контроллера не потеряет данных, на которые хост уже получил ответ. У TATLIN.AFA сам канал между контроллерами — RDMA 200 Гбит/с внутри шасси. А при failover сервер банка заметит паузу, которая во многом зависит от настроек самого сервера, и может заметить снижение скорости, пока один контроллер работает за двоих.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Контроллеры, интерконнект и зеркальный кэш — внутреннее устройство СХД, а сервер банка видит не их, а выделенную ему ёмкость. В каком виде СХД отдаёт эту ёмкость — как будто это собственный накопитель сервера или как готовые файлы и папки, — разбирает <a href="11-block-file-access.html">глава 11</a>. Насколько падает скорость при отказе контроллера и какие режимы TATLIN.AFA этим управляют, курс разбирает в главе 16.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1: «2 контроллера хранения в режиме работы Symmetric Active-Active без привязки ресурса к определенному контроллеру», «отсутствует единая точка отказа», режим гарантированной производительности; с. 5: «Интерконнект контроллеров хранения: RDMA 200 Гб/с».</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 17: «Все диски доступны обоим контроллерам», резервирование батарей и системных накопителей; слайд 18: «Все кластерные соединения внутри шасси»; слайд 19: RDMA 200 Гб/с между контроллерами; слайд 20: «Резервирование ключевых компонентов»; слайд 27: «Честный кластер».</li>
+          <li><a href="https://web.archive.org/web/20260910111054/https://www.snia.org/sites/default/files/dictionary/SNIADictionary.pdf">SNIA Dictionary</a> (версия от 28.04.2026) — определения Single Point Of Failure, fault tolerance, cluster, active-active, active-passive и hot standby, interconnect, failover, failback, write-back cache.</li>
+          <li><a href="https://americas.kioxia.com/en-us/business/ssd/enterprise-ssd/cm7-r.html">Kioxia CM7-R</a> — интерфейс «PCIe Gen5 single x4, dual x2» и «Dual-port design for high availability applications».</li>
+          <li><a href="https://www.netapp.com/media/17144-tr4737.pdf">NetApp TR-4737: Automatic load balancing</a> — раздел о модели владения в E-Series: пересылка запросов владельцу через интерконнект, падение производительности на «чужом» контроллере, ALUA и противопоставление полностью симметричной архитектуре.</li>
+          <li><a href="https://www.redbooks.ibm.com/redpapers/pdfs/redp4426.pdf">IBM Redpaper: SAN Volume Controller 4.2.1 Cache Partitioning</a> — жизненный цикл записи: зеркалирование в партнёрский узел до ответа хосту, освобождение копии после записи на диск.</li>
+          <li><a href="https://docs.netapp.com/us-en/e-series-santricity/sm-settings/cache-settings-and-performance.html">NetApp E-Series: Cache settings and performance</a> — «write caching with mirroring»: копия в кэше второго контроллера, при отказе одного другой завершает незаконченные записи.</li>
+          <li><a href="https://www.dell.com/support/kbdoc/en-au/000418707/esxi-hosts-using-iscsi-protocol">Dell KB 000418707</a> — пауза ввода-вывода в 35 секунд при failover контроллера в PowerVault ME4/ME5 и её причина в таймерах на хостах.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

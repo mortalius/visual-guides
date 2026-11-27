@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 13. Путь запроса внутри СХД — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="13-io-path">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 13 · ~18 мин</p>
+          <h1>Путь запроса внутри СХД</h1>
+          <p class="meta">Предыдущая: <a href="12-access-protocols.html">глава 12</a> · Следующая: <a href="14-data-protection.html">глава 14</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>провести запись 8 КБ от порта frontend до накопителей по шагам и показать, в какой момент хост получает подтверждение записи;</li>
+              <li>объяснить разницу между write-back и write-through и почему двухконтроллерные СХД обычно работают в режиме write-back;</li>
+              <li>объяснить, зачем слив кэша откладывают и что происходит с записью, когда кэш переполнен;</li>
+              <li>отличить попадание в кэш от промаха и сказать, сколько стоит промах;</li>
+              <li>оценить по задержке и IOPS, сколько операций одновременно находится в системе;</li>
+              <li>объяснить, что такое рассадка ядер и балансировка запросов и как они влияют на задержку и IOPS.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>К прошлой главе у сервера <code>db-proc-01</code> есть всё, чтобы отправлять запросы: том, четыре пути по Fibre Channel и команды SCSI, которые по ним идут. Но то, что происходит с командой после того, как она дошла до порта СХД, до сих пор было разбросано по разным главам: процессор и ядра в главе 3, кэш в главе 4, копия во второй контроллер в главе 10. Теперь эти части нужно собрать в один путь и увидеть его по шагам: куда команда попадает сначала, кто её обрабатывает, когда хост получает ответ и когда данные на самом деле оказываются на накопителях.</p>
+        <p>На созвонах этот путь обсуждают обрывками: «запрос стоит в очереди», «запись подтвердили из кэша», «не успевает слив», «рассадили ядра», «перебалансировали». От каждого из этих звеньев зависят две величины, которые банк записал в требования: задержка меньше 1 мс и 200 000 IOPS. Глава объясняет, где на пути запроса тратится время и какие решения программы контроллера его экономят.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Операция ввода-вывода — одно чтение или одна запись, которую хост отправляет СХД; задержка — время от отправки операции до ответа, а IOPS — число операций в секунду (глава 1). В процессоре много ядер, каждое ведёт свой поток команд, а в двухсокетном контроллере действует NUMA: к памяти и устройствам своего процессора ядро обращается быстрее, чем к чужим (глава 3). Кэш-память СХД держит данные по пути между хостами и накопителями (глава 4), а зеркалирование кэша по общему принципу кладёт копию каждой записи в кэш второго контроллера до ответа хосту (глава 10). Хост общается с СХД командами SCSI (глава 12).</p>
+        </div>
+
+        <h2>Очередь перед каждым исполнителем</h2>
+        <p>Запросы к СХД приходят не по одному. База процессинга отправляет тысячи команд в секунду и не ждёт ответа на первую, чтобы послать вторую. Пока ядро контроллера занято одной командой, остальные должны где-то подождать. Это место называется <strong>очередью запросов</strong>: это список принятых, но ещё не обработанных команд, из которого исполнитель (ядро, карта, накопитель) забирает их по порядку. Очередь похожа на окно регистратуры: посетители не уходят, если окно занято, а встают в линию.</p>
+        <p>Очередь стоит перед каждым исполнителем на пути: у порта frontend, у ядер процессора, у каждого накопителя. О накопителях NVMe это уже говорилось в главе 8: у них есть очереди команд, и, по описанию NVM Express, архитектура допускает до 65 535 очередей ввода-вывода по 65 535 команд в каждой. Число команд, которые уже отправлены исполнителю и ещё не завершены, называют глубиной очереди (queue depth). Глубина очереди нужна, чтобы исполнитель не простаивал между командами: пока он заканчивает одну, следующие уже ждут.</p>
+        <p>Глубина очереди, IOPS и задержка связаны простой формулой. Закон Литтла из теории очередей говорит, что среднее число элементов в системе равно средней скорости их поступления, умноженной на среднее время пребывания каждого в системе. Для СХД это значит: число операций, одновременно находящихся внутри, равно IOPS, умноженным на задержку. В презентации TATLIN.AFA есть замер на записи блоками 8 КБ: по протоколу NVMe/RoCE система выдаёт около 690,6 тысячи IOPS при задержке 0,5 мс (слайд 46, подробно в главе 12). По закону Литтла внутри системы в каждый момент находится в среднем 690 600 × 0,0005 ≈ 345 операций. Для банка при 200 000 IOPS и задержке ровно 1 мс их было бы в среднем 200.</p>
+        <p>Отсюда главное следствие для задержки. Время ответа складывается из времени, которое операция реально обрабатывается, и времени, которое она стоит в очередях. Когда нагрузка растёт, а исполнители не успевают, очереди удлиняются, и задержка растёт, хотя каждая отдельная операция обрабатывается так же быстро. Поэтому всё, что описано дальше в главе, сводится к двум задачам: укоротить путь, который проходит операция, и не дать очередям вырасти перед одним перегруженным исполнителем.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Звено пути</th><th>Что там тратит время</th><th>Порядок величины</th></tr></thead>
+            <tbody>
+              <tr><td>Сеть и порт frontend</td><td>Передача команды и данных по FC, приём картой</td><td>Зависит от сети и протокола (главы 7 и 12)</td></tr>
+              <tr><td>Очереди</td><td>Ожидание, пока освободится исполнитель</td><td>Растёт вместе с нагрузкой (закон Литтла)</td></tr>
+              <tr><td>Ядро контроллера</td><td>Разбор команды, поиск данных, решения программы</td><td>Определяется программой и числом свободных ядер (глава 3)</td></tr>
+              <tr><td>Кэш-память СХД</td><td>Запись или чтение данных в оперативной памяти</td><td>Около 100 нс на обращение (глава 4)</td></tr>
+              <tr><td>Копия во второй контроллер (если СХД зеркалирует кэш)</td><td>Передача 8 КБ по интерконнекту RDMA 200 Гбит/с и ответ соседа</td><td>Сама передача 64 000 бит — около 0,3 мкс; плюс обработка у соседа</td></tr>
+              <tr><td>Накопитель (только если данных нет в кэше)</td><td>Чтение с флеш-памяти</td><td>Около 75 мкс на случайное чтение 4 КБ у серверного SSD (глава 4)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Слагаемые, которые можно оценить по числам, — обращение к памяти и передача копии — занимают доли микросекунды, а задержка записи 8 КБ под нагрузкой в тесте YADRO по NVMe/RoCE — 500 микросекунд (слайд 46). Остальное приходится на сеть, программы на обеих сторонах и ожидание в очередях. Именно поэтому разработчики СХД так много говорят об очередях и ядрах: время памяти уже почти ничего не стоит, а время ожидания можно сократить только устройством программы.</p>
+
+        <h2>Запись подтверждают раньше, чем она дойдёт до накопителей</h2>
+        <p>Ниже — общий принцип двухконтроллерных СХД, описанный у IBM и Dell. О TATLIN.AFA YADRO сообщает, что кэш энергонезависимый, предназначен для чтения и записи и защищён батареями (презентация, слайд 17); зеркалирование кэша и порядок шагов в программе TATLIN.OS в её материалах не описаны, их уточняют у разработчиков. По общему принципу запись 8 КБ от сервера банка проходит контроллер так. Сначала карта FC принимает команду SCSI на запись и сами данные. Карту обслуживает драйвер — программа, которая управляет конкретным устройством и передаёт его данные остальной программе контроллера. Драйвер ставит команду в очередь одного из ядер. Ядро забирает её, разбирает, находит место в кэш-памяти и кладёт туда 8 КБ. Затем данные копируются по интерконнекту в кэш второго контроллера, и, когда тот ответил, что копия есть, контроллер отправляет хосту ответ. На накопители данные в этот момент ещё не попали.</p>
+        <p>Такой режим называется <strong>write-back</strong> («отложенная запись»): СХД сообщает хосту, что запись завершена, как только данные легли в кэш, а на энергонезависимый носитель переносит их позже. Это формулировка словаря SNIA, и там же сказано, чем режим опасен: приложение уже действует, полагаясь на ответ, а отказ до переноса данных на накопители оставит на них не то, на что приложение рассчитывало. Поэтому хорошая реализация write-back, по SNIA, сохраняет кэш при отказах, включая пропадание питания. В TATLIN.AFA эту роль играют батареи из главы 9, а от отказа целого контроллера по общему принципу защищает зеркалирование кэша из главы 10.</p>
+        <p>Момент, ради которого всё это устроено, — <strong>подтверждение записи</strong>: ответ СХД хосту о том, что операция записи завершена, после которого хост считает данные сохранёнными и переходит к следующему действию. Для базы процессинга это значит, что транзакция клиента банка зафиксирована. Всё, что стоит на пути до подтверждения, входит в задержку записи; всё, что после, — нет. В режиме write-back до подтверждения остаются только сеть, очередь, ядро, память и копия во второй контроллер, а работа накопителей уходит за его пределы.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:13-io-path-1 -->
+<svg viewBox="0 0 960 572" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="13-io-path-1-title 13-io-path-1-desc" id="d-13-io-path-1-root">
+<title id="13-io-path-1-title">Путь записи: подтверждение из кэша и слив позже</title>
+<desc id="13-io-path-1-desc">По общему принципу двухконтроллерных СХД две записи по 8 КБ проходят через порт и очередь к ядру контроллера A, ложатся в его кэш, копируются в кэш контроллера B и подтверждаются хосту по отдельности; позже контроллер A одной порцией переносит обе записи на накопители и освобождает копию в контроллере B.</desc>
+<defs>
+      <style>
+      #d-13-io-path-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-13-io-path-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-13-io-path-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-13-io-path-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-13-io-path-1-13-io-path-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-13-io-path-1-13-io-path-1-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-13-io-path-1-13-io-path-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-13-io-path-1-13-io-path-1-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="96" y1="88" x2="96" y2="556" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="280" y1="88" x2="280" y2="556" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="480" y1="88" x2="480" y2="556" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="680" y1="88" x2="680" y2="556" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="864" y1="88" x2="864" y2="556" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="92" y="128" width="8" height="204" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="92" y="368" width="8" height="56" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="276" y="132" width="8" height="48" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="276" y="368" width="8" height="16" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="476" y="164" width="8" height="172" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="476" y="380" width="8" height="44" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="476" y="460" width="8" height="80" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="676" y="248" width="8" height="48" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="676" y="528" width="8" height="16" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="860" y="464" width="8" height="40" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<path d="M 100,136 H 272" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 284,172 H 472" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 484,200 H 520 Q 528,200 528,208 V 216 Q 528,224 520,224 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 484,256 H 672" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow-accent)"/>
+<path d="M 676,288 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 476,324 H 104" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow-accent)"/>
+<path d="M 100,372 H 272" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 476,416 H 104" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 484,472 H 856" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 860,500 H 488" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<path d="M 484,536 H 672" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-1-13-io-path-1-arrow)"/>
+<rect x="137.2" y="117" width="101.7" height="12" rx="2" fill="#f5f5f5"/>
+<text x="188" y="126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · ЗАПИСЬ №1</text>
+<rect x="311.9" y="153" width="136.2" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380" y="162" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · В ОЧЕРЕДЬ ЯДРА</text>
+<rect x="536.0" y="207" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="580" y="216" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · В КЭШ A</text>
+<rect x="518.8" y="237" width="122.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="580" y="246" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 · КОПИЯ · RDMA</text>
+<rect x="525.7" y="269" width="108.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="580" y="278" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5 · КОПИЯ ЕСТЬ</text>
+<rect x="315.4" y="305" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380" y="314" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6 · «ЗАПИСАНО» №1</text>
+<rect x="137.2" y="353" width="101.7" height="12" rx="2" fill="#f5f5f5"/>
+<text x="188" y="362" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">7 · ЗАПИСЬ №2</text>
+<rect x="325.7" y="387" width="108.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380" y="396" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em" font-style="italic">ШАГИ 2–5 ТЕ ЖЕ</text>
+<rect x="315.4" y="423" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="380" y="432" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">8 · «ЗАПИСАНО» №2</text>
+<line x1="24" y1="448" x2="936" y2="448" stroke="#2d3142" stroke-opacity="0.15" stroke-width="0.8"/>
+<rect x="20" y="453" width="104" height="12" rx="2" fill="#f5f5f5"/>
+<text x="24" y="462" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">ПОЗЖЕ, В ФОНЕ</text>
+<rect x="586.6" y="453" width="170.7" height="12" rx="2" fill="#f5f5f5"/>
+<text x="672" y="462" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">9 · СЛИВ: №1 + №2 РАЗОМ</text>
+<rect x="600.5" y="481" width="143.1" height="12" rx="2" fill="#f5f5f5"/>
+<text x="672" y="490" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">10 · НА НАКОПИТЕЛЯХ</text>
+<rect x="508.4" y="517" width="143.1" height="12" rx="2" fill="#f5f5f5"/>
+<text x="580" y="526" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">11 · КОПИЯ НЕ НУЖНА</text>
+<rect x="16" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="16" y="24" width="160" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="24" y="32" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="39.4" y="41" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="96.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="96.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">сервер БД</text>
+<rect x="200" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="200" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="208" y="32" width="20" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="218.2" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FC</text>
+<text x="280.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Порт frontend</text>
+<text x="280.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">очередь запросов</text>
+<rect x="400" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="400" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="408" y="32" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="428.6" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL A</text>
+<text x="480.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро контроллера A</text>
+<text x="480.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш A</text>
+<rect x="600" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="600" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="608" y="32" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="628.6" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL B</text>
+<text x="680.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="680.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш B</text>
+<rect x="784" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="784" y="24" width="160" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="792" y="32" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="807.4" y="41" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="864.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="864.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">NVMe SSD</text>
+</svg>
+<!-- /DIAGRAM:13-io-path-1 -->
+          </div>
+          <figcaption>Общий принцип двухконтроллерных СХД — две записи по 8 КБ подтверждаются хосту по отдельности, как только данные легли в кэш контроллера A и его копия — в кэш контроллера B; на накопители обе уходят позже одной порцией, после чего копия в контроллере B больше не нужна.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="14,22,164,536"><strong>Хост.</strong> Сервер БД db-proc-01 отправляет тысячи команд в секунду и не ждёт ответа на первую, чтобы послать вторую. Для него ответ «записано» означает, что транзакция клиента банка зафиксирована.</li>
+            <li data-box="198,22,164,536"><strong>Порт frontend.</strong> Карта FC принимает команду SCSI вместе с данными, а её драйвер ставит команду в очередь одного из ядер. Здесь же стоит первая очередь на пути: пока исполнитель занят, команды ждут.</li>
+            <li data-box="398,22,164,536"><strong>Ядро контроллера A.</strong> Забирает команду из очереди, разбирает её, находит место в кэш-памяти и решает, когда отвечать хосту. Полоса активности длинная: ядро ведёт запись от приёма до ответа.</li>
+            <li data-box="598,22,164,536"><strong>Контроллер B.</strong> Держит копию записи в своём кэше, пока данные не дошли до накопителей. По общему принципу эта копия защищает от отказа целого контроллера A (глава 10).</li>
+            <li data-box="782,22,164,536"><strong>Накопители.</strong> NVMe SSD появляются только в фоновой части схемы: в задержку записи их работа не входит. Про TATLIN.AFA даташит говорит одно: запись идёт параллельно на все накопители (с. 4).</li>
+            <li data-box="482,196,144,32"><strong>В кэш A.</strong> Обращение к кэш-памяти занимает около 100 нс. В TATLIN.AFA кэш энергонезависимый и защищён батареями (слайд 17), поэтому данным в нём можно доверять до слива.</li>
+            <li data-box="484,234,188,28"><strong>Копия по RDMA.</strong> Передача 8 КБ, то есть 64 000 бит, по интерконнекту RDMA 200 Гбит/с занимает около 0,3 мкс, к ней добавляется обработка у соседа. В режиме write-through этот шаг не нужен: данные к ответу уже на накопителях.</li>
+            <li data-box="104,302,372,28"><strong>Подтверждение записи.</strong> Граница, по которой считается задержка записи: всё, что выше этой стрелки, хост ждёт, всё, что ниже, — нет. Такой порядок и называется write-back.</li>
+            <li data-box="484,450,372,28"><strong>Слив кэша.</strong> Destage — перенос изменённых данных из кэша на накопители. Две записи уходят одной порцией: накопители получают меньше операций, но крупнее, а хост этого не ждёт.</li>
+            <li data-box="484,514,188,28"><strong>Копия не нужна.</strong> По описанию IBM, после слива контроллер-владелец сообщает партнёру, что запись выполнена, и тот освобождает место. В кэше A данные остаются уже как данные для чтения.</li>
+          </ul>
+          <ol class="diagram-steps">
+            <li data-box="100,114,172,28;284,150,188,28"><strong>Запись №1 приходит и встаёт в очередь ядра.</strong> Хост отправляет команду SCSI на запись 8 КБ вместе с данными. Карта FC принимает их, драйвер карты ставит команду в очередь одного из ядер контроллера A. Если ядро занято, команда ждёт: время в очередях — заметная часть задержки (раздел «Очередь перед каждым исполнителем»).</li>
+            <li data-box="482,196,144,32;476,164,8,172"><strong>Ядро кладёт 8 КБ в кэш A.</strong> Ядро забирает команду, разбирает её, находит место в кэш-памяти и записывает туда данные. На накопители в этот момент ничего не уходит, и сама запись в память стоит доли микросекунды.</li>
+            <li data-box="484,234,188,28;488,266,188,28;676,248,8,48"><strong>Копия уходит в контроллер B и подтверждается.</strong> По общему принципу двухконтроллерных СХД данные копируются по интерконнекту в кэш второго контроллера, и тот отвечает, что копия есть. Только после этого у записи две копии в двух контроллерах. Для TATLIN.AFA порядок этих шагов в материалах YADRO не описан.</li>
+            <li data-box="104,302,372,28"><strong>Хост получает «записано» для №1.</strong> Контроллер A отправляет хосту подтверждение записи, и база считает транзакцию зафиксированной. В задержку вошли сеть, очередь, ядро, память и копия во второй контроллер; работа накопителей — нет.</li>
+            <li data-box="100,350,172,28;104,384,372,54"><strong>Запись №2 проходит тот же путь.</strong> Вторая запись по 8 КБ получает своё подтверждение отдельно, через те же шаги 2–5. Хост не ждёт, пока первая доберётся до накопителей, поэтому обе записи подтверждены, хотя на SSD нет ни одной.</li>
+            <li data-box="484,450,372,28;488,478,372,28;860,464,8,40"><strong>Слив отправляет обе записи одной порцией.</strong> Позже, в фоне, контроллер A сливает №1 и №2 на накопители вместе, и те отвечают, что данные на месте. Так работает отложенный слив: у IBM SVC единица слива 32 КБ, а за раз уходит до 1024 операций слива. Если хост успел перезаписать данные, на накопители уходит только последняя версия.</li>
+            <li data-box="484,514,188,28;676,528,8,16"><strong>Контроллер B освобождает копию.</strong> Контроллер A сообщает партнёру, что слив завершён, и копия в кэше B больше не нужна. Если хосты пишут быстрее, чем накопители принимают слив, кэш заполняется, и при 100 % IBM описывает режим «один пришёл — один ушёл» со скоростью накопителей.</li>
+          </ol>
+        </figure>
+        <p>Альтернатива — режим write-through, знакомый по главе 9: хост получает ответ только после того, как данные легли на накопители. Руководство администратора Dell PowerVault ME4 сравнивает два режима прямо. Write-back включён по умолчанию для каждого тома и повышает производительность записи и пропускную способность контроллера; write-through даёт меньшую пропускную способность на записи, но надёжнее при потере питания, и копию во второй контроллер в нём делать не нужно, потому что данные уже на накопителях. Там же видно, когда СХД переходит на write-through сама: по умолчанию это происходит, если резервное питание кэша не заряжено или отказало. Без защиты кэша отложенная запись слишком рискованна, и система жертвует скоростью ради сохранности данных.</p>
+
+        <h2>Почему слив кэша откладывают</h2>
+        <p>Данные, на которые хост уже получил ответ, должны когда-нибудь дойти до накопителей. Перенос изменённых данных из кэша на накопители называется <strong>слив кэша</strong> (destage): после него данные лежат на энергонезависимом носителе, а место в кэше можно использовать заново. В документации IBM SAN Volume Controller это определено так же: destage — удаление изменённых данных из кэша с записью их на нижний уровень хранения. В команде TATLIN слово «слив» может означать и более узкую вещь, например конкретный механизм или этап в программе: это внутреннее название команды; точное значение уточните у коллег, а здесь речь об общем принципе.</p>
+        <p>Отложить слив выгодно по нескольким причинам, и IBM описывает их на примере своего кэша. Во-первых, данные в кэше хранятся порциями крупнее одной записи: у SVC страница 4 КБ, а единица слива — 32 КБ, и новая запись в ту же область объединяется с уже лежащими там данными. Во-вторых, если хост перезаписал данные, пока они ещё в кэше, старая версия просто заменяется, и одна операция с накопителем не нужна вовсе. В-третьих, на накопители уходит не каждая запись по отдельности, а пачка: SVC отправляет за раз до 1024 операций слива и подстраивает их число по тому, как быстро отвечает нижний уровень. Результат один: накопители получают меньше операций, но крупнее, а хост этого не ждёт. В даташите TATLIN.AFA про запись на накопители сказано одно: «параллельная запись на все накопители для максимизации пропускной способности» (с. 4).</p>
+        <p>Когда слив завершён, копия данных во втором контроллере больше не нужна. По описанию IBM, контроллер-владелец сообщает партнёру, что запись на накопители выполнена, и партнёр освобождает место. Данные при этом остаются в кэше первого контроллера уже как данные для чтения: если хост скоро их запросит, ответ придёт из памяти.</p>
+        <p>У отложенной записи есть предел. Кэш конечен, и если хосты пишут быстрее, чем накопители успевают принять слив, кэш заполняется. IBM описывает это по шагам: на первом пороге заполнения кэш начинает сливать данные медленно, на следующих — всё быстрее, а если кэш заполнен на 100 %, начинается режим «один пришёл — один ушёл». Новая запись принимается только тогда, когда освободилось место после слива предыдущей, и хост получает ответы со скоростью накопителей; выигрыш от кэша, как сказано у IBM, по сути пропадает. Поэтому write-back ускоряет запись, пока средний поток данных меньше того, что могут принять накопители. Короткий всплеск кэш поглощает, а постоянную перегрузку — нет.</p>
+
+        <h2>Попадание и промах при чтении</h2>
+        <p>С чтением всё зависит от того, где лежат данные. Ядро получает команду чтения и первым делом проверяет кэш. <strong>Попадание в кэш</strong> (cache hit) — случай, когда запрошенные данные уже есть в кэш-памяти и СХД отвечает из памяти, не обращаясь к накопителям. Противоположный случай называют промахом (cache miss): данных в кэше нет, их приходится читать с накопителей, после чего копия остаётся в кэше на случай следующего запроса. По описанию IBM, чтение, которое находит данные в кэше, завершается сразу, а при промахе данные читаются с нижнего уровня хранения.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:13-io-path-2 -->
+<svg viewBox="0 0 960 476" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="13-io-path-2-title 13-io-path-2-desc" id="d-13-io-path-2-root">
+<title id="13-io-path-2-title">Чтение: попадание в кэш и промах</title>
+<desc id="13-io-path-2-desc">Ядро контроллера получает команду чтения и проверяет кэш: при попадании данные сразу берутся из памяти, при промахе читаются с накопителей и оставляются в кэше, после чего ответ уходит хосту.</desc>
+<defs>
+      <style>
+      #d-13-io-path-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-13-io-path-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-13-io-path-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-13-io-path-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-13-io-path-2-13-io-path-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-13-io-path-2-13-io-path-2-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-13-io-path-2-13-io-path-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-13-io-path-2-13-io-path-2-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="120" y1="88" x2="120" y2="460" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="360" y1="88" x2="360" y2="460" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="600" y1="88" x2="600" y2="460" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="840" y1="88" x2="840" y2="460" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="116" y="128" width="8" height="320" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="356" y="132" width="8" height="312" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="596" y="168" width="8" height="76" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="596" y="364" width="8" height="16" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="836" y="296" width="8" height="40" fill="#2d3142" fill-opacity="0.06" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="336" y="196" width="532" height="208" rx="4" fill="none" stroke="#2d3142" stroke-opacity="0.35" stroke-width="0.8"/>
+<rect x="336" y="196" width="36" height="14" fill="#f5f5f5" stroke="#2d3142" stroke-opacity="0.35" stroke-width="0.8"/>
+<text x="354" y="206" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ALT</text>
+<rect x="380" y="198" width="184" height="12" rx="2" fill="#f5f5f5"/>
+<text x="384" y="207" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">[есть в кэше: попадание]</text>
+<line x1="336" y1="264" x2="868" y2="264" stroke="#2d3142" stroke-opacity="0.35" stroke-width="0.8" stroke-dasharray="4,3"/>
+<rect x="372" y="270" width="156" height="12" rx="2" fill="#f5f5f5"/>
+<text x="376" y="279" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace">[нет в кэше: промах]</text>
+<path d="M 124,136 H 352" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-2-13-io-path-2-arrow)"/>
+<path d="M 364,176 H 592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-2-13-io-path-2-arrow)"/>
+<path d="M 596,236 H 368" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-2-13-io-path-2-arrow-accent)"/>
+<path d="M 364,300 H 832" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-2-13-io-path-2-arrow)"/>
+<path d="M 836,332 H 368" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-2-13-io-path-2-arrow)"/>
+<path d="M 364,372 H 592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-2-13-io-path-2-arrow)"/>
+<path d="M 356,436 H 128" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-2-13-io-path-2-arrow-accent)"/>
+<rect x="182.2" y="117" width="115.5" height="12" rx="2" fill="#f5f5f5"/>
+<text x="240" y="126" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · ЧТЕНИЕ 8 КБ</text>
+<rect x="418.8" y="157" width="122.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="166" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · ЕСТЬ В КЭШЕ?</text>
+<rect x="405.0" y="217" width="150.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="226" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · ДАННЫЕ ИЗ ПАМЯТИ</text>
+<rect x="655.4" y="281" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="720" y="290" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 · ЧТЕНИЕ С NVMe</text>
+<rect x="679.5" y="313" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="720" y="322" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5 · ДАННЫЕ</text>
+<rect x="422.2" y="353" width="115.5" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="362" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6 · КОПИЯ В КЭШ</text>
+<rect x="182.2" y="417" width="115.5" height="12" rx="2" fill="#f5f5f5"/>
+<text x="240" y="426" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">7 · ОТВЕТ ХОСТУ</text>
+<rect x="40" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="24" width="160" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="48" y="32" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="63.4" y="41" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="120.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="120.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01</text>
+<rect x="280" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="280" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="288" y="32" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="303.4" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL</text>
+<text x="360.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро контроллера</text>
+<text x="360.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">очередь запросов</text>
+<rect x="520" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="520" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="528" y="32" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="546.0" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CACHE</text>
+<text x="600.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Кэш-память СХД</text>
+<text x="600.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">DDR5</text>
+<rect x="760" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="760" y="24" width="160" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="768" y="32" width="31" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="783.4" y="41" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NVMe</text>
+<text x="840.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="840.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">24 × NVMe SSD</text>
+</svg>
+<!-- /DIAGRAM:13-io-path-2 -->
+          </div>
+          <figcaption>При попадании данные отдаются из памяти сразу; при промахе ядро читает их с накопителей, оставляет копию в кэше и только потом отвечает хосту.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="336,196,532,68"><strong>Ветка «попадание».</strong> Cache hit: данные уже в кэш-памяти, СХД отвечает из памяти и к накопителям не обращается. Долю таких ответов показывает мониторинг TATLIN.AFA в параметре Cache hits (слайд 42).</li>
+            <li data-box="336,264,532,140"><strong>Ветка «промах».</strong> Cache miss: данных в кэше нет, и к задержке чтения добавляются работа накопителя и его очередь. Для последовательного чтения промахи сокращает опережающее чтение (read-ahead).</li>
+            <li data-box="38,22,164,440"><strong>Хост.</strong> db-proc-01 видит только начало и конец обмена: команду чтения и ответ. По какой ветке прошёл запрос, он узнаёт только по задержке.</li>
+            <li data-box="278,22,164,440"><strong>Ядро контроллера.</strong> Получает команду чтения и первым делом проверяет кэш. Полоса активности тянется до ответа хосту: при промахе ядро ведёт запрос всё время, пока накопитель читает данные.</li>
+            <li data-box="518,22,164,440"><strong>Кэш-память СХД.</strong> Оперативная память контроллера: обращение к ней занимает около 100 нс. При промахе в неё тоже пишут — копию прочитанного на случай следующего запроса.</li>
+            <li data-box="758,22,164,440"><strong>Накопители.</strong> Участвуют только в ветке промаха. Случайное чтение 4 КБ с серверного SSD занимает около 75 мкс против около 100 нс у обращения к памяти.</li>
+            <li data-box="364,278,468,28"><strong>Чтение с NVMe.</strong> Ядро отправляет команду накопителю через очередь NVMe. Этот путь и есть цена промаха.</li>
+            <li data-box="364,350,228,28"><strong>Копия в кэш.</strong> Без этого шага повторное чтение тех же данных снова стало бы промахом. Кэш чтения полезен, когда одни и те же данные перечитывают часто, как замечает IBM.</li>
+          </ul>
+          <ol class="diagram-steps">
+            <li data-box="124,114,228,28"><strong>Хост просит 8 КБ.</strong> db-proc-01 отправляет команду чтения, она проходит очередь и попадает к ядру контроллера. Дальше путь зависит от того, где лежат данные.</li>
+            <li data-box="364,154,228,28"><strong>Ядро проверяет кэш.</strong> Первое действие ядра при чтении — поиск данных в кэш-памяти. От результата зависит, по какой из двух веток пойдёт запрос и сколько он будет стоить.</li>
+            <li data-box="368,214,228,28;336,196,532,68"><strong>Попадание: данные идут из памяти.</strong> Данные нашлись, и кэш сразу отдаёт их ядру; по описанию IBM, такое чтение завершается сразу. Накопители не участвуют, и задержка складывается из сети, очередей и работы программы.</li>
+            <li data-box="364,278,468,28;368,310,468,28;836,296,8,40"><strong>Промах: ядро читает с накопителя.</strong> Данных в кэше нет, и ядро отправляет команду чтения на NVMe SSD, а тот возвращает данные. К задержке добавляются около 75 мкс работы накопителя и время в его очереди.</li>
+            <li data-box="364,350,228,28"><strong>Копия остаётся в кэше.</strong> Прочитанные данные записываются в кэш-память, чтобы следующий запрос к ним стал попаданием. Если хост читает подряд, read-ahead заранее подтягивает в кэш следующие порции.</li>
+            <li data-box="128,414,228,28"><strong>Хост получает ответ.</strong> Ответ уходит хосту в обеих ветках, но при промахе позже. Поэтому доля попаданий — одна из главных характеристик кэша, и её показывают в мониторинге.</li>
+          </ol>
+        </figure>
+        <p>Разница в цене видна по таблице из первого раздела: обращение к памяти занимает около 100 нс, а случайное чтение 4 КБ с хорошего серверного SSD — около 75 мкс. Промах добавляет к задержке чтения работу накопителя и его очередь. Поэтому доля попаданий — одна из главных характеристик кэша, и её показывают в мониторинге. В презентации TATLIN.AFA среди параметров мониторинга есть Cache hits и Cache latency для чтения и записи (слайд 42; значения на слайде — пример).</p>
+        <p>Повысить долю попаданий для последовательного чтения помогает опережающее чтение (read-ahead): СХД замечает, что хост читает данные подряд, и заранее читает следующие порции в кэш, так что следующий запрос уже находит их в памяти. В руководстве Dell PowerVault ME4 этот механизм настраивается для каждого тома: адаптивный вариант сам вычисляет подходящий объём опережающего чтения для текущей нагрузки, а выключать его советуют, когда хост читает вразброс, — иначе система тратит время накопителей на данные, которые никто не запросит. IBM в описании кэша SVC говорит о том же: кэш чтения полезен, когда одни и те же данные перечитывают часто или когда обнаружена последовательная нагрузка.</p>
+
+        <h2>Рассадка ядер</h2>
+        <p>В контроллере TATLIN.AFA два процессора, и у каждого много ядер. Если любое ядро может взять любой запрос, ядрам приходится договариваться между собой: две программы не могут одновременно менять одну очередь, и каждая ждёт, пока другая отпустит блокировку (lock) — служебную отметку «занято». Документация ядра операционной системы Linux (её центральной программы, которая управляет памятью и устройствами; к ядрам процессора это слово отношения не имеет) называет это причиной, по которой старая подсистема ввода-вывода перестала справляться: в ней была одна очередь запросов с одной блокировкой, и на многопроцессорных системах это плохо масштабировалось. Когда появились быстрые SSD, узким местом, по той же документации, стали не накопители, а сама операционная система.</p>
+        <p>Решение — <strong>рассадка ядер</strong>: закрепление потоков программы, прерываний и очередей за определёнными ядрами и NUMA-узлами, чтобы каждое ядро работало со своей очередью и со своей, близкой памятью. Поток здесь — отдельная последовательность команд программы, которую операционная система выполняет на ядре, а прерывание — сигнал от устройства, который заставляет ядро отложить текущую работу и обработать событие, например пришедший запрос. В английских документах то же самое называют CPU affinity или pinning.</p>
+        <p>В открытых системах это устроено на нескольких уровнях. Новая подсистема ввода-вывода Linux держит отдельную очередь со своей блокировкой для каждого ядра и связывает её с очередью устройства. Очереди NVMe тоже привязаны к ядрам процессора (глава 8). Сетевая карта делает то же на входе: раскладывает входящие запросы по очередям разных ядер, и о новом запросе в каждой очереди сообщает прерыванием своему ядру.</p>
+        <p>Открытый набор программ SPDK (Storage Performance Development Kit) идёт дальше: он запускает по одному потоку на ядро, и каждой очередью NVMe пользуется только один поток, поэтому блокировки не нужны совсем. О завершении команд SPDK узнаёт не по прерываниям, а постоянным опросом устройства; по документации SPDK это снижает и задержку, и её разброс, а платить приходится временем ядра, которое занято опросом даже при малой нагрузке.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:13-io-path-3 -->
+<svg viewBox="0 0 960 408" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="13-io-path-3-title 13-io-path-3-desc" id="d-13-io-path-3-root">
+<title id="13-io-path-3-title">Рассадка ядер на двух NUMA-узлах</title>
+<desc id="13-io-path-3-desc">В каждом NUMA-узле карта frontend раздаёт запросы по очередям своих ядер, а ядра работают с памятью и накопителями своего узла; обращение ядра к памяти соседнего узла идёт через UPI и обходится дороже.</desc>
+<defs>
+      <style>
+      #d-13-io-path-3-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-13-io-path-3-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-13-io-path-3-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-13-io-path-3-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-13-io-path-3-13-io-path-3-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-13-io-path-3-13-io-path-3-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-13-io-path-3-13-io-path-3-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-13-io-path-3-13-io-path-3-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="24" width="444" height="360" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="28" width="156" height="12" rx="2" fill="#f5f5f5"/>
+<text x="114.0" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">NUMA-УЗЕЛ 0 · ПРОЦЕССОР 0</text>
+<rect x="492" y="24" width="444" height="360" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="504" y="28" width="156" height="12" rx="2" fill="#f5f5f5"/>
+<text x="582.0" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">NUMA-УЗЕЛ 1 · ПРОЦЕССОР 1</text>
+<path d="M 226,112 V 136 Q 226,144 218,144 H 114 Q 106,144 106,152 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 246,112 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 266,112 V 136 Q 266,144 274,144 H 378 Q 386,144 386,152 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 106,240 V 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 246,240 V 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 386,240 V 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 694,112 V 136 Q 694,144 686,144 H 582 Q 574,144 574,152 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 714,112 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 734,112 V 136 Q 734,144 742,144 H 846 Q 854,144 854,152 V 172" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 574,240 V 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 714,240 V 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 854,240 V 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow)"/>
+<path d="M 410,240 V 264 Q 410,272 418,272 H 540 Q 548,272 548,280 V 292" fill="none" stroke="#eb6c36" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-13-io-path-3-13-io-path-3-arrow-accent)"/>
+<rect x="442.9" y="253" width="74.1" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="262" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЧЕРЕЗ UPI</text>
+<rect x="158" y="48" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="158" y="48" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="166" y="56" width="26" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="178.8" y="65" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NIC</text>
+<text x="246.0" y="88.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карта frontend</text>
+<text x="246.0" y="103.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">очередь на ядро</text>
+<rect x="44" y="176" width="124" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="44" y="176" width="124" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="52" y="184" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="67.4" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+<text x="106.0" y="216.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро 0</text>
+<text x="106.0" y="231.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя очередь</text>
+<rect x="184" y="176" width="124" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="184" y="176" width="124" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="192" y="184" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="207.4" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+<text x="246.0" y="216.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро 1</text>
+<text x="246.0" y="231.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя очередь</text>
+<rect x="324" y="176" width="124" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="324" y="176" width="124" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="332" y="184" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="347.4" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+<text x="386.0" y="216.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро 2</text>
+<text x="386.0" y="231.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя очередь</text>
+<rect x="44" y="296" width="404" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="44" y="296" width="404" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="52" y="304" width="62" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="83.0" y="313" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MEM · NVMe</text>
+<text x="246.0" y="336.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Память и накопители узла 0</text>
+<text x="246.0" y="351.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш · свои NVMe SSD</text>
+<rect x="626" y="48" width="176" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="626" y="48" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="634" y="56" width="26" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="646.8" y="65" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NIC</text>
+<text x="714.0" y="88.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карта frontend</text>
+<text x="714.0" y="103.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">очередь на ядро</text>
+<rect x="512" y="176" width="124" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="512" y="176" width="124" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="520" y="184" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="535.4" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+<text x="574.0" y="216.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро 3</text>
+<text x="574.0" y="231.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя очередь</text>
+<rect x="652" y="176" width="124" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="652" y="176" width="124" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="660" y="184" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="675.4" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+<text x="714.0" y="216.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро 4</text>
+<text x="714.0" y="231.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя очередь</text>
+<rect x="792" y="176" width="124" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="792" y="176" width="124" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="800" y="184" width="31" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="815.4" y="193" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+<text x="854.0" y="216.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ядро 5</text>
+<text x="854.0" y="231.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя очередь</text>
+<rect x="512" y="296" width="404" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="512" y="296" width="404" height="64" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="520" y="304" width="62" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="551.0" y="313" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MEM · NVMe</text>
+<text x="714.0" y="336.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Память и накопители узла 1</text>
+<text x="714.0" y="351.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш · свои NVMe SSD</text>
+</svg>
+<!-- /DIAGRAM:13-io-path-3 -->
+          </div>
+          <figcaption>Рассадка ядер: в каждом NUMA-узле карта раздаёт запросы по очередям своих ядер, а ядра работают с памятью и накопителями своего узла; путь через UPI к памяти соседнего узла — тот, которого рассадка старается избежать.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="22,22,448,364"><strong>NUMA-узел 0.</strong> Процессор 0 со своей картой, своими ядрами, своей памятью и своими накопителями. Запрос, пришедший сюда, по замыслу рассадки здесь и обрабатывается от начала до конца.</li>
+            <li data-box="490,22,448,364"><strong>NUMA-узел 1.</strong> Зеркальная половина контроллера: второй процессор TATLIN.AFA со своим набором ресурсов. Чем меньше запросов пересекает границу узлов, тем короче их путь.</li>
+            <li data-box="156,46,180,68"><strong>Карта frontend узла 0.</strong> Раскладывает входящие запросы по очередям разных ядер и о каждом новом запросе сообщает прерыванием своему ядру.</li>
+            <li data-box="624,46,180,68"><strong>Карта frontend узла 1.</strong> Подключена к процессору 1, поэтому раздаёт запросы только ядрам своего узла. Так данные, пришедшие на эту карту, не идут через UPI.</li>
+            <li data-box="42,174,128,68"><strong>Ядро 0.</strong> Своя очередь со своей блокировкой, как в новой подсистеме ввода-вывода Linux. Ядру не нужно ждать, пока соседнее отпустит общую блокировку.</li>
+            <li data-box="182,174,128,68"><strong>Ядро 1.</strong> Получает от карты свою долю запросов и прерывания своей очереди. Закрепление прерываний за определёнными ядрами — такая же часть рассадки, как закрепление потоков и очередей.</li>
+            <li data-box="322,174,128,68"><strong>Ядро 2.</strong> От этого ядра нарисован путь к памяти соседнего узла: так выглядит операция, которую рассадка не сумела удержать внутри своего NUMA-узла.</li>
+            <li data-box="510,174,128,68"><strong>Ядро 3.</strong> В модели SPDK на таком ядре работает один поток, и каждой очередью NVMe пользуется только он, поэтому блокировки не нужны совсем.</li>
+            <li data-box="650,174,128,68"><strong>Ядро 4.</strong> Очереди NVMe привязаны к ядрам процессора (глава 8), поэтому у ядра есть прямой путь к накопителям своего узла.</li>
+            <li data-box="790,174,128,68"><strong>Ядро 5.</strong> IOPS растут вместе с числом таких ядер, пока ни одно не стоит в очереди за общей блокировкой. Какие ядра в TATLIN обслуживают порты, а какие накопители, уточняют у коллег.</li>
+            <li data-box="42,294,408,68"><strong>Память и накопители узла 0.</strong> Кэш и NVMe SSD, подключённые к процессору 0. Ядро этого узла обращается к ним быстрее, чем к памяти и устройствам процессора 1 (глава 3).</li>
+            <li data-box="510,294,408,68"><strong>Память и накопители узла 1.</strong> Ресурсы процессора 1: для ядер 3–5 они близкие, для ядер 0–2 — чужие, доступные только через UPI.</li>
+            <li data-box="404,246,150,34"><strong>Через UPI.</strong> Канал между процессорами, о цене которого шла речь в главе 3. Рассадка ядер старается, чтобы операция его не пересекала.</li>
+          </ul>
+        </figure>
+        <p>Для СХД у рассадки две выгоды. Первая — меньше ожидания: ядра не стоят в очереди за общей блокировкой, и IOPS растут вместе с числом ядер, а не упираются в одну общую очередь. Вторая — короче путь: запрос, пришедший на карту, подключённую к процессору 0, обрабатывают ядра процессора 0, данные лежат в памяти процессора 0, и операция не пересекает канал UPI, о цене которого шла речь в главе 3. Ускорители QAT в эту схему входят отдельно: на созвонах их иногда называют «QAT-ядрами», но это блоки ускорителя, а рассаживают ядра процессора.</p>
+        <p>В команде под «рассадкой ядер» может пониматься конкретная схема: какие ядра обслуживают порты frontend, какие — накопители, какие — служебные задачи. Это внутреннее название команды; точное значение уточните у коллег, а общий механизм, к которому оно относится, описан выше.</p>
+
+        <h2>Балансировка запросов</h2>
+        <p>Рассадка решает, какое ядро какую работу делает. Остаётся вопрос, сколько работы достаётся каждому. Если половина запросов приходит в одну очередь, её ядро захлёбывается, а соседние простаивают, и задержка определяется самой длинной очередью. <strong>Балансировка запросов</strong> — распределение входящих запросов между исполнителями (портами, контроллерами, ядрами, очередями, накопителями) так, чтобы ни один не был перегружен, пока другие свободны. Это частный случай того, что словарь SNIA называет load balancing: такая настройка компонентов системы и данных, при которой работа распределяется по физическим ресурсам как можно равномернее.</p>
+        <p>Балансировка идёт на нескольких уровнях пути. Между контроллерами её обеспечивают Symmetric Active-Active из главы 10, при котором оба контроллера одинаково обслуживают любые данные, и multipath на хосте из главы 12, который раскладывает запросы <code>db-proc-01</code> по четырём путям. Между ядрами внутри контроллера — способы из прошлого раздела: сетевая карта раскладывает запросы по очередям разных ядер, а очереди ядер связаны с очередями накопителей. Между накопителями — запись на все накопители параллельно, как об этом сказано в даташите TATLIN.AFA.</p>
+        <p>В разговорах команды встречается название «RQ balancer». Это внутреннее название команды; точное значение уточните у коллег. Расшифровывать сокращение по буквам не стоит: общий механизм, к которому оно, вероятно, относится, — распределение запросов между исполнителями — описан в этом разделе, но это не значит, что «RQ balancer» и есть этот механизм.</p>
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Путать балансировку запросов с балансировкой данных. В даташите TATLIN.AFA есть строка «расширение … “на ходу” от 1 диска и автоматическая балансировка для равномерной нагрузки» (с. 4): она про то, как данные перераспределяются по накопителям после добавления новых. Балансировка запросов ничего не переносит на накопителях — она решает, какой исполнитель возьмёт следующую команду.</p>
+        </div>
+
+        <h2>Карточка инсталляции: путь записи</h2>
+        <p>В главе 12 в карточку банка вошло подключение: два сервера БД в хост-группе, том отдан по FC через четыре пути. Теперь в карточке появилась строка о том, что происходит с каждой записью внутри СХД.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Путь записи</td><td>Запись 8 КБ от <code>db-proc-01</code> подтверждается из кэша (по общему принципу — после копии в кэш второго контроллера), на накопители уходит позже, при сливе кэша</td><td>В задержку транзакции входят сеть, очереди, ядро, память и (по общему принципу) копия во второй контроллер, а не работа накопителей; это верно, пока средний поток записи не превышает того, что принимают накопители</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Запрос внутри СХД проходит цепочку исполнителей, и перед каждым стоит очередь: порт, ядро, накопитель. Запись в режиме write-back подтверждается, как только данные легли в кэш и (в двухконтроллерной системе) в кэш соседа, а на накопители уходит позже, при сливе кэша, крупными пачками, а старая версия данных, которую хост успел перезаписать, не уходит вовсе. Чтение при попадании в кэш отвечает из памяти, а при промахе платит за работу накопителя. Write-back работает, пока средний поток записи не превышает того, что успевают принять накопители: переполненный кэш опускает скорость записи до их скорости.</p>
+        <p>Почти всё время, которое хост ждёт ответа, уходит не на память, а на сеть, программу и ожидание в очередях, и закон Литтла позволяет пересчитать IOPS и задержку в число операций, одновременно стоящих внутри. Рассадка ядер и балансировка запросов — два способа это время сократить: первая не даёт ядрам ждать друг друга и гонять данные между NUMA-узлами, вторая не даёт очереди вырасти перед одним исполнителем. Услышав на созвоне «рассадку», «слив» или «RQ balancer», теперь можно понять, к какому звену пути это относится, и уточнить у коллег, что именно в TATLIN так называют.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Слив кэша отправляет данные на накопители, но до сих пор накопители были для него одним целым. Остался открытым вопрос, как именно данные раскладываются по 24 накопителям и что будет, если один из них откажет, когда хост уже получил подтверждение. Этим занимается <a href="14-data-protection.html">глава 14</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 4: «Параллельная запись на все накопители для максимизации пропускной способности» и строка об автоматической балансировке при расширении.</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 17: энергонезависимая кэш-память для чтения и записи, защищённая батареями; слайд 42: параметры мониторинга Cache hits, Cache latency (значения — пример); слайд 46: около 690,6 тыс. IOPS по NVMe/RoCE при задержке 0,5 мс на записи блоками 8 КБ.</li>
+          <li><a href="https://web.archive.org/web/20260910111054/https://www.snia.org/sites/default/files/dictionary/SNIADictionary.pdf">SNIA Dictionary</a> (версия от 28.04.2026) — определения write back cache, write through cache, load balancing, interrupt.</li>
+          <li><a href="https://www.redbooks.ibm.com/redpapers/pdfs/redp4426.pdf">IBM Redpaper: SAN Volume Controller 4.2.1 Cache Partitioning</a> — термин destage, жизненный цикл записи и чтения в кэше, страница 4 КБ и единица слива 32 КБ, пачки до 1024 операций слива, пороги заполнения и режим «один пришёл — один ушёл» при полном кэше.</li>
+          <li><a href="https://dl.dell.com/topicspdf/powervault-me4-ag_en-us.pdf">Dell PowerVault ME4 Series Administrator's Guide</a> — с. 23: write-back и write-through, read-ahead и его адаптивный режим; с. 71–72: автоматический переход на write-through при проблемах с питанием кэша.</li>
+          <li><a href="https://docs.kernel.org/block/blk-mq.html">Linux kernel: Multi-Queue Block IO Queueing Mechanism (blk-mq)</a> — почему одна очередь с одной блокировкой не масштабировалась, очереди на ядро или NUMA-узел, отображение ядер на аппаратные очереди.</li>
+          <li><a href="https://docs.kernel.org/core-api/irq/irq-affinity.html">Linux kernel: SMP IRQ affinity</a> — как задаётся, какие ядра обрабатывают прерывание устройства.</li>
+          <li><a href="https://docs.kernel.org/networking/scaling.html">Linux kernel: Scaling in the Linux Networking Stack</a> — RSS: несколько очередей приёма, своё прерывание у каждой, одна очередь на ядро, выбор очереди по адресам пакета.</li>
+          <li><a href="https://nvmexpress.org/?p=4721">NVM Express: What makes NVMe architecture so efficient?</a> — 65 535 очередей по 65 535 команд, привязка очередей к ядрам, глубина очереди.</li>
+          <li><a href="https://spdk.io/doc/about.html">SPDK: What is SPDK</a>, <a href="https://spdk.io/doc/event.html">Event framework</a>, <a href="https://spdk.io/doc/nvme.html">NVMe driver</a> — опрос вместо прерываний, по одному потоку на ядро, очереди без блокировок, одна пара очередей NVMe на поток.</li>
+          <li><a href="https://people.cs.umass.edu/~emery/classes/cmpsci691st/readings/OS/Littles-Law-50-Years-Later.pdf">J. D. C. Little: Little's Law as Viewed on Its 50th Anniversary</a> — формулировка закона Литтла L = λW.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

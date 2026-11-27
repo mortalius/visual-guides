@@ -149,6 +149,25 @@ rediscovered the hard way, and the next agent has no memory of this session.
   script or a Playwright `evaluate` needs the bare identifier (`PANELS`, `STEPS`, `MATRIX`), not
   `window.PANELS` - which is `undefined` and throws on property access.
 
+## Foreign sites
+
+`storage-tatlin-afa/` is **not a series guide**: it is the HTML output of the `/course` skill,
+copied from `../claude-code-study-sessions/courses/storage-tatlin-afa` only because Render needs a
+GitHub repo and that one has no remote. It has no top-level `styles.css`, so `check-tokens.mjs`
+skips it, and `DESIGN.md`, the README structure, `?v=N` and `?selftest=1` do not apply. Its
+hotlinks (cdnjs highlight.js, Wikimedia photos) are allowed there despite the Google-Fonts-only
+rule. The source of truth is the other repo; edit there and resync:
+
+```bash
+rsync -a --delete --exclude editorial/ --exclude og.png \
+  ../claude-code-study-sessions/courses/storage-tatlin-afa/ storage-tatlin-afa/
+```
+
+`--exclude editorial/` is mandatory: that folder holds the raw datasheet and presentation text and
+the editorial bible, which must never be served. A resync overwrites `index.html`, so any OG tags
+added here have to be reapplied after it. Verify with the course's own checker:
+`python3 -I ../claude-code-study-sessions/.claude/skills/course/html/check_course.py "$PWD/storage-tatlin-afa"`.
+
 ## Deployment
 
 `render.yaml` is the blueprint, one service per guide: `rootDir` + `staticPublishPath: .` +

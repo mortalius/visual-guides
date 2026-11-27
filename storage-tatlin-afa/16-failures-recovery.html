@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 16. Отказы, graceful shutdown и рекавери — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="16-failures-recovery">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 16 · ~20 мин</p>
+          <h1>Отказы, graceful shutdown и рекавери</h1>
+          <p class="meta">Предыдущая: <a href="15-pools-thin.html">глава 15</a> · Следующая: <a href="17-infrastructure.html">глава 17</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>рассказать для отказа накопителя, контроллера, блока питания, батареи и всего питания, что делает СХД, что заметит сервер банка и что делает сервисный инженер;</li>
+              <li>объяснить, что такое деградированный режим и почему он не означает простоя, но и не считается нормой;</li>
+              <li>отличить graceful shutdown от аварийного пропадания питания и описать, что система делает при рекавери;</li>
+              <li>выбрать между тремя режимами производительности TATLIN.AFA, понимая, что даёт и чего стоит каждый;</li>
+              <li>объяснить, как обновление без простоя проходит по контроллерам по очереди и что при этом чувствует хост.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Предыдущие главы описывали систему, в которой всё исправно: кэш принимает записи, пул раскладывает блоки по накопителям, карта косвенной адресации знает, где что лежит. По пути каждая глава добавляла страховку от какого-то одного отказа: второй блок питания, вторую батарею, второй контроллер, избыточность T-RAID. Но страховки разбросаны по десятку глав, и на созвоне про инцидент нужна сводная картина: что сломалось, что система сделала сама, что заметил заказчик и что теперь делать.</p>
+        <p>Есть и вопрос, который не закрыла ни одна глава: что происходит после аварии. Система, потерявшая питание целиком, должна включиться и убедиться, что данные согласованы, прежде чем снова отвечать хостам. А отказ контроллера оставляет банку не только паузу, но и вопрос скорости, которым в TATLIN.AFA управляют режимы производительности. Эта глава собирает отказы в одну картину и разбирает, как СХД из неё выходит.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Батарейные модули защищают данные в кэше при пропадании питания (<a href="02-afa-tour.html">глава 2</a>), а кэш с такой защитой называют энергонезависимой кэш-памятью (<a href="09-power.html">глава 9</a>). Контроллеры TATLIN.AFA работают в режиме Active-Active, и при отказе одного выживший через failover забирает всю его работу (<a href="10-dual-controllers.html">глава 10</a>). Слив кэша переносит подтверждённые записи из кэша на накопители (<a href="13-io-path.html">глава 13</a>), а ребилд заново вычисляет данные отказавшего накопителя из уцелевших частей страйпов (<a href="14-data-protection.html">глава 14</a>).</p>
+        </div>
+
+        <h2>Работа без запаса</h2>
+        <p>Автомобиль, который пробил колесо и поставил запаску, едет, но до шиномонтажа водитель знает: второго запасного колеса нет. СХД после отказа одной детали находится в похожем положении. <strong>Деградированный режим</strong> (degraded mode) — состояние, в котором система потеряла часть избыточности и, возможно, скорости, но продолжает отвечать на запросы чтения и записи. Словарь SNIA определяет его именно так: избыточность потеряна, производительность или функциональность затронуты, а система по-прежнему обслуживает приложения.</p>
+        <p>Деградированный режим не означает простоя: сервер банка получает ответы. Но это и не норма, потому что следующий отказ той же группы деталей уже может остановить доступ или потерять данные. Поэтому у деградированного режима всегда есть счётчик времени: чем дольше система в нём живёт, тем выше шанс второго отказа. Отсюда два вопроса, которые задают про любой отказ: насколько упала скорость и как быстро вернётся запас.</p>
+        <p>Для пула это выглядит так. При отказе накопителя страйпы, у которых была часть на этом накопителе, лишаются одной части из N+M. Схема 14+2 банка переносит потерю двух частей, поэтому после первого отказа данные целы, но в запасе остаётся только один. Ребилд пересчитывает недостающие части и пишет их в распределённое резервное пространство; SNIA отмечает, что в большинстве массивов ребилд идёт, пока приложения продолжают работать с данными. Ребилд читает уцелевшие накопители, поэтому делит с хостами их производительность, и задержка в этот период может расти. Как только ребилд закончен, пул снова переносит два отказа.</p>
+        <p>Для контроллеров деградированный режим наступает после failover: один контроллер делает работу двух и при следующем отказе остановит доступ. Запас вернётся, когда отказавший контроллер заменят и вернут ему его долю работы. Этот возврат называется failback: по SNIA, восстановление доли нагрузки отказавшего компонента на заменивший его компонент, чтобы снова выровнять нагрузку и восстановить отказоустойчивость.</p>
+
+        <h2>Отказы по компонентам</h2>
+        <p>Если собрать страховки из предыдущих глав в одну таблицу, получится сводка, по которой удобно разбирать любой инцидент. Часть механизмов YADRO для TATLIN.AFA публично не описывает: копию кэша в соседнем контроллере, порядок сохранения кэша при пропадании питания и порядок обновления ПО. Для них в главе приведён общий принцип двухконтроллерных СХД по документации IBM и NetApp, и дальше он помечен коротко: «по общему принципу».</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Что отказало</th><th>Что делает СХД</th><th>Что заметит сервер банка</th><th>Что делает сервисный инженер</th></tr></thead>
+            <tbody>
+              <tr><td>Один накопитель</td><td>Пул переходит в деградированный режим; ребилд восстанавливает данные в распределённое резервное пространство (<a href="14-data-protection.html">глава 14</a>)</td><td>Доступ не прерывается; во время ребилда возможен рост задержки</td><td>Получает уведомление о нештатной ситуации, заменяет накопитель по процедуре производителя</td></tr>
+              <tr><td>Второй накопитель до конца ребилда</td><td>Схема 14+2 переносит и этот отказ; запаса больше нет до конца ребилда</td><td>Доступ не прерывается</td><td>Менять нужно в первую очередь: третий отказ в той же группе означает потерю данных</td></tr>
+              <tr><td>Контроллер</td><td>Failover: выживший дописывает данные из копии кэша соседа (общий принцип) и обслуживает все запросы (<a href="10-dual-controllers.html">глава 10</a>)</td><td>Короткую паузу, пока multipath переключает пути; скорость — по выбранному режиму производительности</td><td>Заменяет контроллер; после замены система выполняет failback</td></tr>
+              <tr><td>Один блок питания или одна линия</td><td>Второй блок питает всё шасси (<a href="09-power.html">глава 9</a>)</td><td>Ничего</td><td>Меняет блок горячей заменой (даташит)</td></tr>
+              <tr><td>Одна батарея</td><td>Вторая батарея обслуживает всю кэш-память, скорость не меняется (даташит)</td><td>Ничего</td><td>Меняет батарею горячей заменой (слайд 17); по слайду 21 производительность во время обслуживания сохраняется</td></tr>
+              <tr><td>Всё питание</td><td>Батареи защищают данные в кэше; по общему принципу они дают время сохранить кэш, после чего система выключается</td><td>Доступ пропадает до возвращения питания; записи, на которые пришёл ответ «записано», не теряются</td><td>Возвращает питание; система проходит рекавери; долгую работу без электросети обеспечивает только ИБП дата-центра</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Как инженер меняет накопитель вживую — на фото ниже.</p>
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/c/cb/IBM_TotalStorage_Exp400.jpg/1280px-IBM_TotalStorage_Exp400.jpg" alt="Руки вытягивают жёсткий диск в рамке-салазках из отсека дисковой полки IBM TotalStorage; ручка салазок откинута, у соседних отсеков горят зелёные индикаторы" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: так выглядит типичная горячая замена накопителя в СХД. Инженер откинул ручку на рамке-салазках (держателе, в котором накопитель вставляется в отсек) и тянет её на себя; накопитель выходит из отсека вместе с салазками, а соседние накопители продолжают работать, их зелёные индикаторы горят. Это старая дисковая полка IBM с жёсткими дисками (HDD), а не TATLIN.AFA: у неё накопители NVMe SSD стоят вертикально, но приём тот же — накопитель вынимают спереди, не выключая систему.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:IBM_TotalStorage_Exp400.jpg">Wikimedia Commons, IBM TotalStorage Exp400</a>, автор Tophost, CC BY-SA 2.0</span></figcaption>
+        </figure>
+        <p>О самом отказе инженер узнаёт от системы. В даташите TATLIN.AFA перечислены «Интерфейс состояний ключевых компонентов», «Уведомления о нештатных ситуациях» и оповещение через SNMP, Syslog, SMTP и Call Home по HTTPS и SMTP — стандартные способы отправить оповещение администратору или в сервисную службу. Там же указана «Проверка целостности данных в фоновом режиме».</p>
+
+        <h2>Остановка по правилам и авария</h2>
+        <p>Отказ питания — единственный случай в таблице, когда доступ пропадает. Но систему выключают и намеренно: перед переездом стойки или работами на электросети дата-центра. Тогда она проходит <strong>graceful shutdown</strong> — штатную остановку, при которой система сначала доводит до конца всё начатое и сохраняет своё состояние и только потом снимает питание. Порядок у разных производителей похож, и его легко увидеть в документации. IBM FlashSystem 9500 предписывает сначала остановить весь ввод-вывод хостов, затем выключить систему командой из интерфейса управления и только после этого отключать кабели питания. Linux при выключении перед отключением питания отсоединяет файловые системы от дерева папок (отмонтирует) или хотя бы переводит их в режим только для чтения.</p>
+        <p>Документация описывает, что делает администратор, а не что происходит внутри. Внутренний порядок следует из того, что известно о кэше и метаданных по предыдущим главам, и дальше идёт рассуждение, а не цитата. Сначала система перестаёт принимать новые запросы, иначе кэш никогда не опустеет. Затем слив кэша переносит на накопители все записи, на которые хосты уже получили ответ. Потом в согласованном виде сохраняются метаданные, в том числе карта косвенной адресации (<a href="15-pools-thin.html">глава 15</a>). Только после этого контроллеры выключаются. Если все четыре шага выполнены, при следующем включении восстанавливать нечего: всё лежит на накопителях там, где указывает карта.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Выключать СХД выдёргиванием кабелей или кнопкой на корпусе, «раз уж батареи есть». IBM в процедуре выключения узла пишет прямо: если система работает и выполняет ввод-вывод, выключаться она должна корректно, иначе возможна потеря данных, и рекомендует пользоваться процедурами из интерфейса управления. Батареи рассчитаны на аварию, а плановая остановка идёт через graceful shutdown.</p>
+        </div>
+
+        <p>Авария отличается тем, что времени на четыре шага нет. Здесь работают батареи из <a href="09-power.html">главы 9</a>, и по описанию IBM они превращают аварию в ускоренную штатную остановку. Если питание не вернулось за пять секунд, узел IBM FlashSystem 9500 перестаёт обслуживать ввод-вывод, записывает кэш и данные о своём состоянии на системные накопители и выключается штатно. Разница с graceful shutdown в одном: кэш IBM записывает не в пул, а на системные накопители контроллера. После включения его оттуда нужно забрать. Если же отказал один контроллер без потери питания, работает другой механизм: по общему принципу его подтверждённые записи берутся из копии в кэше соседа при failover (<a href="10-dual-controllers.html">глава 10</a>).</p>
+
+        <h2>Рекавери после аварии</h2>
+        <p>Включиться после аварии и сразу принять запросы система не может: в отдельной области лежит сохранённый кэш, часть записей не дошла до накопителей, и какие-то изменения метаданных могли оборваться на середине. <strong>Рекавери</strong> (recovery) — возвращение системы после нештатной остановки в согласованное состояние, в котором все подтверждённые хостам записи на месте и метаданные не противоречат данным. Только после рекавери система снова принимает ввод-вывод.</p>
+        <p>Как это устроено, хорошо видно на двух общедоступных описаниях. В базе знаний NetApp про ONTAP сказано, что прерванная запись остаётся в энергонезависимой памяти контроллера до следующей загрузки. При загрузке узел ищет такие записи, переигрывает их в память и затем пишет на накопители обычным путём. Файловая система при этом не повреждена, потому что её действующие указатели до записи новой версии продолжают ссылаться на старые данные; это та же идея, что у карты косвенной адресации из <a href="15-pools-thin.html">главы 15</a>. Распространённая файловая система Linux, ext4, защищает метаданные журналом: после сбоя журнал переигрывается до последней завершённой транзакции, а транзакция без отметки о завершении отбрасывается. В результате, как пишет документация Linux, файловая система не застревает на середине изменения метаданных.</p>
+        <p>Если свести эти механизмы к общей схеме, рекавери СХД идёт в таком порядке. Контроллер загружается и проверяет, что может безопасно работать: IBM, например, не возобновляет ввод-вывод, пока заряда батарей не хватит на ещё одно сохранение кэша. Затем он считывает сохранённый кэш и состояние метаданных. Записи, на которые хост получил ответ, дописываются на накопители, незавершённые изменения метаданных доводятся до конца или отбрасываются. Последний шаг — система снова принимает запросы хостов.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:16-failures-recovery-1 -->
+<svg viewBox="0 0 960 552" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="16-failures-recovery-1-title 16-failures-recovery-1-desc" id="d-16-failures-recovery-1-root">
+<title id="16-failures-recovery-1-title">Состояния СХД: отказ, остановка, рекавери</title>
+<desc id="16-failures-recovery-1-desc">СХД переходит из нормальной работы в деградированный режим при отказе компонента и возвращается после восстановления избыточности; штатная остановка идёт через graceful shutdown, пропадание питания — через сохранение кэша на батареях, и после аварийного выключения система проходит рекавери, прежде чем снова принять ввод-вывод; после штатной остановки система включается сразу в нормальную работу.</desc>
+<defs>
+      <style>
+      #d-16-failures-recovery-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-16-failures-recovery-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-16-failures-recovery-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-16-failures-recovery-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-16-failures-recovery-1-16-failures-recovery-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-16-failures-recovery-1-16-failures-recovery-1-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-16-failures-recovery-1-16-failures-recovery-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-16-failures-recovery-1-16-failures-recovery-1-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+
+<path d="M 96,232 V 116 Q 96,108 104,108 H 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 488,108 H 604" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 704,72 V 48 Q 704,40 696,40 H 32 Q 24,40 24,48 V 248 Q 24,256 32,256 H 44" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 216,276 H 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 488,268 H 596" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 720,268 H 812" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 624,304 V 480 Q 624,488 616,488 H 140 Q 132,488 132,480 V 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 880,304 V 512 Q 880,520 872,520 H 112 Q 104,520 104,512 V 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 160,304 V 420 Q 160,428 168,428 H 292" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<path d="M 488,428 H 656 Q 664,428 664,420 V 308" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-1-16-failures-recovery-1-arrow)"/>
+<rect x="172.8" y="89" width="46.5" height="12" rx="2" fill="#f5f5f5"/>
+<text x="196" y="98" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ОТКАЗ</text>
+<rect x="495.1" y="89" width="101.7" height="12" rx="2" fill="#f5f5f5"/>
+<text x="546" y="98" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">РЕЗЕРВ/ЗАМЕНА</text>
+<rect x="323.5" y="21" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="364" y="30" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЗАПАС ЕСТЬ</text>
+<rect x="223.8" y="257" width="60.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="254" y="266" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КОМАНДА</text>
+<rect x="494.6" y="249" width="94.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="542" y="258" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ВСЁ ЗАПИСАНО</text>
+<rect x="727.5" y="249" width="81.0" height="12" rx="2" fill="#f5f5f5"/>
+<text x="768" y="258" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПОСЛЕ СБОЯ</text>
+<rect x="356.1" y="469" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="400" y="478" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЧИСТЫЙ ПУСК</text>
+<rect x="444.1" y="501" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="488" y="510" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ДАННЫЕ ЦЕЛЫ</text>
+<rect x="184.1" y="409" width="87.9" height="12" rx="2" fill="#f5f5f5"/>
+<text x="228" y="418" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">НЕТ ПИТАНИЯ</text>
+<rect x="520.6" y="409" width="94.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="568" y="418" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КЭШ СОХРАНЁН</text>
+<rect x="48" y="232" width="168" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="232" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="56" y="240" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="76.6" y="249" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">NORMAL</text>
+<text x="132.0" y="276.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Нормальная работа</text>
+<text x="132.0" y="291.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">запас полный</text>
+<rect x="296" y="72" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="296" y="72" width="192" height="72" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="304" y="80" width="52" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="329.8" y="89" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DEGRADED</text>
+<text x="392.0" y="116.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Деградированный режим</text>
+<text x="392.0" y="131.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">работает без запаса</text>
+<rect x="608" y="72" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="608" y="72" width="192" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="616" y="80" width="46" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="639.2" y="89" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RESTORE</text>
+<text x="704.0" y="116.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Восстановление</text>
+<text x="704.0" y="131.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ребилд · failback</text>
+<rect x="296" y="232" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="296" y="232" width="192" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="304" y="240" width="52" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="329.8" y="249" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">GRACEFUL</text>
+<text x="392.0" y="276.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Graceful shutdown</text>
+<text x="392.0" y="291.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">слив кэша · метаданные</text>
+<rect x="600" y="232" width="120" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="600" y="232" width="120" height="72" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="608" y="240" width="26" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="620.8" y="249" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">OFF</text>
+<text x="660.0" y="276.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Выключена</text>
+<text x="660.0" y="291.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">I/O нет</text>
+<rect x="816" y="232" width="128" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="816" y="232" width="128" height="72" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="824" y="240" width="52" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="849.8" y="249" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RECOVERY</text>
+<text x="880.0" y="276.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Рекавери</text>
+<text x="880.0" y="291.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">кэш · проверка</text>
+<rect x="296" y="392" width="192" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="296" y="392" width="192" height="72" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="304" y="400" width="46" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="327.2" y="409" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">BATTERY</text>
+<text x="392.0" y="436.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Сохранение кэша</text>
+<text x="392.0" y="451.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">на батареях</text>
+</svg>
+<!-- /DIAGRAM:16-failures-recovery-1 -->
+          </div>
+          <figcaption>Отказ детали уводит систему в деградированный режим, из которого она возвращается после восстановления запаса. Штатная остановка и пропадание питания ведут к выключению разными путями: после graceful shutdown система включается сразу в нормальную работу, а после сбоя — через рекавери.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="46,230,172,76"><strong>Нормальная работа.</strong> Все детали исправны: пул по схеме 14+2 переносит два отказа накопителя, оба контроллера работают в режиме Active-Active. Отсюда система уходит тремя путями: отказ детали, команда на выключение или пропадание всего питания.</li>
+            <li data-box="294,70,196,76"><strong>Деградированный режим.</strong> По словарю SNIA система потеряла часть избыточности и, возможно, скорости, но продолжает обслуживать приложения. Для пула это время ребилда, для контроллеров — время после failover, когда один делает работу двух (раздел «Работа без запаса»).</li>
+            <li data-box="606,70,196,76"><strong>Восстановление.</strong> Пул возвращает запас, когда ребилд допишет недостающие части в распределённое резервное пространство; контроллеры — через failback после замены отказавшего. После этого пул снова переносит два отказа.</li>
+            <li data-box="294,230,196,76"><strong>Graceful shutdown.</strong> Плановая остановка перед переездом стойки или работами на электросети. Система перестаёт принимать новые запросы, сливает кэш, сохраняет метаданные вместе с картой косвенной адресации и только потом выключает контроллеры.</li>
+            <li data-box="598,230,124,76"><strong>Выключена.</strong> Доступ к данным пропадает до возвращения питания. Путь из этого состояния зависит от того, как система в него попала: после штатной остановки восстанавливать нечего, после аварии нужен рекавери.</li>
+            <li data-box="814,230,132,76"><strong>Рекавери.</strong> Контроллер проверяет, что заряда батарей хватит на ещё одно сохранение кэша, считывает сохранённый кэш и состояние метаданных, дописывает подтверждённые записи на накопители, а незавершённые изменения метаданных доводит до конца или отбрасывает.</li>
+            <li data-box="294,390,196,76"><strong>Сохранение кэша на батареях.</strong> По описанию IBM это ускоренная штатная остановка: если питание не вернулось за пять секунд, узел FlashSystem 9500 перестаёт обслуживать ввод-вывод и записывает кэш и данные о своём состоянии на системные накопители. Для TATLIN.AFA это общий принцип: порядок сохранения кэша YADRO публично не описывает.</li>
+            <li data-box="100,86,192,28"><strong>Отказ.</strong> Отказ одной детали из пары или одного накопителя пула. Блок питания и батарея не меняют даже скорость, накопитель может прибавить задержки на время ребилда, а контроллер даёт хосту короткую паузу, пока multipath переключает пути.</li>
+            <li data-box="218,254,74,28"><strong>Команда.</strong> Выключение командой из интерфейса управления, а не кабелем или кнопкой на корпусе. IBM для FlashSystem 9500 предписывает сначала остановить ввод-вывод хостов, затем выключить систему и только потом отключать кабели питания.</li>
+            <li data-box="490,246,106,28"><strong>Всё записано.</strong> Контроллеры выключаются, только когда выполнены все четыре шага остановки. Поэтому при следующем включении всё лежит на накопителях там, где указывает карта.</li>
+            <li data-box="162,406,130,28"><strong>Нет питания.</strong> Пропадание всего питания — единственный отказ из таблицы «Отказы по компонентам», при котором доступ пропадает. Записи, на которые хост получил ответ «записано», не теряются: данные в кэше защищают батареи.</li>
+            <li data-box="490,406,178,28"><strong>Кэш сохранён.</strong> У IBM кэш записывается не в пул, а на системные накопители контроллера. В этом единственное отличие от graceful shutdown, и из-за него после включения сохранённый кэш нужно забрать.</li>
+            <li data-box="340,466,120,28"><strong>Чистый пуск.</strong> После graceful shutdown кэш уже слит, а метаданные сохранены в согласованном виде. Система включается сразу в нормальную работу, без рекавери.</li>
+            <li data-box="430,498,116,28"><strong>Данные целы.</strong> Конец рекавери: все подтверждённые хостам записи на месте, метаданные не противоречат данным. Только с этого момента система снова принимает ввод-вывод.</li>
+          </ul>
+        </figure>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Слово «recovery» в документации встречается и в другом смысле. В словаре SNIA recovery — воссоздание прошлого рабочего состояния приложения или среды после того, как они уничтожены или стали непригодны, а operational recovery — восстановление данных после повреждения базы, ошибки пользователя или отказа оборудования с помощью копии на момент времени, например снапшота. Это возврат к прошлому, а не доведение до согласованного состояния после остановки. Слово «рекавери» звучит и в команде TATLIN: это внутреннее название команды; точное значение уточните у коллег.</p>
+        </div>
+
+        <h2>Сколько скорости останется после отказа контроллера</h2>
+        <p>В <a href="10-dual-controllers.html">главе 10</a> остался открытым вопрос: что происходит со скоростью, когда один контроллер делает работу двух. В TATLIN.AFA ответ на него выбирает администратор. <strong>Режим производительности</strong> — настройка, которая определяет, как система распределяет мощность двух контроллеров и сколько скорости сохранится после отказа одного из них. На слайде 28 презентации их три, и они «на выбор, применяются ко всей системе, без остановки I/O».</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Режим</th><th>Как описан на слайдах 28–29</th></tr></thead>
+            <tbody>
+              <tr><td>Максимальная производительность</td><td>«СХД работает с максимальной производительностью обоих контроллеров (режим по умолчанию)»</td></tr>
+              <tr><td>Сбалансированная производительность</td><td>«При потере одного контроллера максимальная производительность снижается не более чем на 50%»</td></tr>
+              <tr><td>Гарантированная производительность</td><td>«Сохранение требуемой производительности в случае выхода из строя одного из контроллеров», с пометкой «по результатам внутренних тестов»; «для задач, где задержки или падение производительности недопустимы»</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Своими словами разница такая. Максимальный режим отдаёт хостам всю мощность обоих контроллеров и ничего не обещает на случай отказа. Сбалансированный ограничивает падение: после потери контроллера максимальная производительность снижается не больше чем наполовину. Гарантированный сохраняет требуемую производительность при потере одного контроллера; YADRO подтверждает это результатами внутренних тестов.</p>
+        <p>Даташит описывает третий режим как «режим гарантированной производительности, поддерживающий стабильные показатели в случае отказа одного из контроллеров». Как именно режимы устроены внутри, YADRO не раскрывает, но логика компромисса понятна из простой арифметики, и дальше идёт рассуждение, а не описание YADRO. Если два контроллера в норме загружены полностью, выживший не сможет принять работу соседа без потери скорости. Если же каждый в норме работает не больше чем вполовину своих возможностей, выживший заберёт работу соседа и останется на прежнем уровне. Запас под отказ берётся из пиковой скорости в нормальной работе.</p>
+        <p>Цифру «2 000 000+ IOPS» из даташита нельзя просто поделить пополам и записать в обязательства перед банком. Она получена на профиле 100 % случайного чтения блоками 4 КБ (слайд 13), а база процессинга пишет блоками по 8 КБ. Сколько IOPS останется у банка после отказа контроллера в выбранном режиме, показывает только тестовый отказ на его собственной нагрузке.</p>
+        <p>Банк выбирает гарантированную производительность. Слайд 29 называет этот режим «для задач, где задержки или падение производительности недопустимы», и процессинг карт — именно такая задача: требование «меньше 1 мс» действует и в тот час, когда один контроллер на замене. Цена выбора — меньший потолок, когда оба контроллера исправны; банку нужно, чтобы и этот потолок оставался выше 200 000 IOPS по 8 КБ, и проверяется это тем же тестовым отказом.</p>
+
+        <h2>Обновление по одному контроллеру</h2>
+        <p>Программное обеспечение СХД обновляют регулярно, и останавливать базу процессинга ради каждого обновления банк не может. <strong>Обновление без простоя</strong> (non-disruptive upgrade, NDU) — обновление встроенного ПО, во время которого хосты не теряют доступа к данным. В даташите TATLIN.AFA строка «Обновление встроенного ПО» заполнена словами «без прерывания доступа к данным и управлению СХД», презентация повторяет это как «обновление системы без потери доступа к данным» (слайд 14) и добавляет «меньше прошиваемых компонентов, проще и безопаснее процедуры» (слайд 17). SNIA уточняет границу обещания: такие операции могут сказываться на производительности, но не приводят к потере доступа.</p>
+        <p>В двухконтроллерной системе NDU устроено как плановый failover и failback, которые проходят по очереди для каждого контроллера. В документации NetApp ONTAP это называется rolling upgrade: узел выводится из работы и обновляется, пока партнёр обслуживает его данные; после обновления партнёр возвращает узлу управление, и то же повторяется для партнёра. У IBM FlashSystem 9500 при автоматическом обновлении узлы тоже обновляются по одному, и новая версия фиксируется, только когда все узлы перезапустились с ней.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:16-failures-recovery-2 -->
+<svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="16-failures-recovery-2-title 16-failures-recovery-2-desc" id="d-16-failures-recovery-2-root">
+<title id="16-failures-recovery-2-title">Обновление без простоя: контроллеры по очереди</title>
+<desc id="16-failures-recovery-2-desc">Сначала верхний контроллер A передаёт работу нижнему B, хост работает только через пути B, A обновляется и получает работу обратно; затем то же повторяется для B, и в конце хост снова пользуется путями обоих контроллеров.</desc>
+<defs>
+      <style>
+      #d-16-failures-recovery-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-16-failures-recovery-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-16-failures-recovery-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-16-failures-recovery-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-16-failures-recovery-2-16-failures-recovery-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-16-failures-recovery-2-16-failures-recovery-2-arrow-start" markerWidth="8" markerHeight="6" refX="1" refY="3" orient="auto"><polygon points="8 0, 0 3, 8 6" fill="#4f5d75"/></marker>
+<marker id="d-16-failures-recovery-2-16-failures-recovery-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+<marker id="d-16-failures-recovery-2-16-failures-recovery-2-arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="140" y1="88" x2="140" y2="584" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="520" y1="88" x2="520" y2="584" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="820" y1="88" x2="820" y2="584" stroke="#2d3142" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="24" y1="336" x2="936" y2="336" stroke="#2d3142" stroke-opacity="0.15" stroke-width="0.8"/>
+<path d="M 520,128 H 816" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<path d="M 140,168 H 816" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<path d="M 524,200 H 560 Q 568,200 568,208 V 216 Q 568,224 560,224 H 528" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow-accent)"/>
+<path d="M 820,264 H 524" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<path d="M 140,304 H 516" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<path d="M 820,376 H 524" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<path d="M 140,416 H 516" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<path d="M 816,448 H 780 Q 772,448 772,456 V 464 Q 772,472 780,472 H 812" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow-accent)"/>
+<path d="M 520,512 H 816" fill="none" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<path d="M 140,552 H 816" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-16-failures-recovery-2-16-failures-recovery-2-arrow)"/>
+<rect x="615.7" y="109" width="108.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="670.0" y="118" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">1 · РАБОТА → B</text>
+<rect x="265.4" y="149" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="330" y="158" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">2 · ТОЛЬКО ПУТИ B</text>
+<rect x="582.8" y="207" width="122.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="644" y="216" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">3 · ОБНОВЛЕНИЕ A</text>
+<rect x="622.6" y="245" width="94.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="670.0" y="254" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">4 · FAILBACK</text>
+<rect x="268.8" y="285" width="122.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="330" y="294" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">5 · ПУТИ A СНОВА</text>
+<rect x="55.3" y="331" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="120" y="340" fill="#7a8399" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em" font-style="italic">ЗАТЕМ ТО ЖЕ ДЛЯ B</text>
+<rect x="615.7" y="357" width="108.6" height="12" rx="2" fill="#f5f5f5"/>
+<text x="670.0" y="366" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">6 · РАБОТА → A</text>
+<rect x="265.4" y="397" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="330" y="406" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">7 · ТОЛЬКО ПУТИ A</text>
+<rect x="634.8" y="455" width="122.4" height="12" rx="2" fill="#f5f5f5"/>
+<text x="696" y="464" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">8 · ОБНОВЛЕНИЕ B</text>
+<rect x="622.6" y="493" width="94.8" height="12" rx="2" fill="#f5f5f5"/>
+<text x="670.0" y="502" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">9 · FAILBACK</text>
+<rect x="265.4" y="533" width="129.3" height="12" rx="2" fill="#f5f5f5"/>
+<text x="330" y="542" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">10 · ПУТИ B СНОВА</text>
+<rect x="60" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="60" y="24" width="160" height="64" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="68" y="32" width="31" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="83.4" y="41" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="140.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="140.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01 · multipath</text>
+<rect x="440" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="440" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="448" y="32" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="468.6" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL A</text>
+<text x="520.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер A</text>
+<text x="520.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">верхний</text>
+<rect x="740" y="24" width="160" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="740" y="24" width="160" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="748" y="32" width="41" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="768.6" y="41" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTRL B</text>
+<text x="820.0" y="64.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Контроллер B</text>
+<text x="820.0" y="79.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">нижний</text>
+</svg>
+<!-- /DIAGRAM:16-failures-recovery-2 -->
+          </div>
+          <figcaption>Контроллер A передаёт работу B, обновляется и получает её обратно; затем то же проходит B. Хост в каждый момент работает хотя бы через один контроллер.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="58,22,164,564"><strong>Хост.</strong> Сервер базы процессинга банка. Его multipath держит пути к обоим контроллерам и за одно обновление переключает их четыре раза: два раза на один контроллер и два раза обратно на оба.</li>
+            <li data-box="438,22,164,564"><strong>Контроллер A.</strong> Обновляется первым, пока его данные обслуживает партнёр. После возврата работы снова принимает свою долю запросов, а во второй половине обновления сам обслуживает всё.</li>
+            <li data-box="738,22,164,564"><strong>Контроллер B.</strong> На время обновления A один делает работу двух, затем проходит тот же цикл сам. Пока работает только один контроллер, система находится в деградированном режиме.</li>
+          </ul>
+          <ol class="diagram-steps">
+            <li data-box="524,106,294,28;142,146,676,28"><strong>A передаёт работу B.</strong> Плановый failover: в терминах NetApp ONTAP узел выводится из работы, пока партнёр обслуживает его данные. Multipath на <code>db-proc-01</code> переключает пути на B — это короткая пауза того же рода, что при failover из главы 10. С этого момента скорость определяет выбранный режим производительности.</li>
+            <li data-box="522,194,186,36"><strong>Контроллер A обновляется.</strong> Новое встроенное ПО ставится на контроллер, выведенный из работы, а все запросы хоста обслуживает B. По SNIA такие операции могут сказываться на производительности, но не приводят к потере доступа.</li>
+            <li data-box="524,242,294,28;142,282,376,28"><strong>B возвращает работу A.</strong> Failback возвращает обновлённому контроллеру его долю нагрузки, и multipath снова пользуется путями через оба контроллера. Это второе переключение путей; если пауза укладывается в таймауты хоста, доступ не прерывается.</li>
+            <li data-box="524,354,294,28;142,394,376,28"><strong>B передаёт работу A.</strong> То же повторяется для партнёра: из работы выводится B, а A, уже с новым ПО, обслуживает все запросы. Хост в третий раз переключает пути, теперь только на A.</li>
+            <li data-box="632,442,186,36"><strong>Контроллер B обновляется.</strong> Весь ввод-вывод сервера банка идёт через A, система по-прежнему в деградированном режиме. У IBM FlashSystem 9500 новая версия фиксируется, только когда все узлы перезапустились с ней.</li>
+            <li data-box="524,490,294,28;142,530,676,28"><strong>Failback на B, пути через оба контроллера.</strong> Четвёртое переключение возвращает multipath на оба контроллера, и запас системы снова полный. За всё обновление банк замечает только эти короткие паузы.</li>
+          </ol>
+        </figure>
+
+        <p>Каждое обновление даёт серверу банка четыре переключения путей: два раза multipath уходит на один контроллер и два раза возвращается на оба. Каждое переключение — короткая пауза того же рода, что при failover (<a href="10-dual-controllers.html">глава 10</a>); если она укладывается в таймауты хоста, доступ не прерывается. По общему принципу обновление идёт по одному контроллеру, поэтому на это время система работает в деградированном режиме, и скорость в этот период определяет тот же режим производительности, что и при отказе.</p>
+
+        <h2>Регламенты в карточке инсталляции</h2>
+        <p>Для требования банка в 99,999 % отказы делятся на два вида. Деградированный пул не означает простоя: пока идёт ребилд, база отвечает, и из годового запаса примерно в 5 минут не уходит ни секунды. Ребилд тратит не время, а запас прочности: до его окончания пул 14+2 переносит ещё только один отказ накопителя. Время простоя расходуют паузы при переключении контроллеров, и в <a href="10-dual-controllers.html">главе 10</a> показано, какую долю годового запаса может съесть одна такая пауза. Поэтому регламент банка проверяет тестовым отказом и время паузы, и скорость после неё.</p>
+        <p>Карточка инсталляции в последний раз менялась в <a href="15-pools-thin.html">главе 15</a>, где появились пул, тонкий ресурс и снапшоты. Теперь в ней появились регламенты на случай отказов и выбранный режим производительности.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Регламент: отказ накопителя</td><td>Пул в деградированном режиме, ребилд в распределённый резерв; замена накопителя по уведомлению</td><td>База работает; до конца ребилда в запасе ещё один отказ, поэтому замена идёт в первую очередь</td></tr>
+              <tr><td>Регламент: отказ контроллера</td><td>Failover на второй контроллер, замена, затем failback; обновление без простоя по даташиту не прерывает доступа, а по общему принципу (NetApp, IBM) идёт по одному контроллеру</td><td>Пауза ввода-вывода, пока multipath на <code>db-proc-01</code> переключает пути; длительность проверяется тестовым отказом</td></tr>
+              <tr><td>Регламент: питание</td><td>Один блок или одна линия — работа без изменений; кэш-память энергонезависимая, данные в ней защищены от потери электропитания двумя батарейными модулями (даташит, слайд 21); выключение для работ — только graceful shutdown</td><td>Подтверждённые транзакции не теряются; по общему механизму (IBM, NetApp) при полной потере питания кэш сохраняется на батареях, система выключается, а после включения проходит рекавери</td></tr>
+              <tr><td>Режим производительности</td><td>Гарантированная производительность</td><td>Требуемая производительность сохраняется при потере одного контроллера (по внутренним тестам YADRO, слайд 29); цена — меньший потолок в норме; уровень после отказа на нагрузке банка проверяется тестовым отказом</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Любой отказ в TATLIN.AFA сводится к одной из двух историй. Если отказала одна деталь из пары или один накопитель пула, система переходит в деградированный режим: работает, но без запаса, и выходит из него ребилдом или failback после замены. Блок питания и батарея при этом не трогают даже скорость, накопитель может прибавить задержки на время ребилда, а контроллер оставляет хосту короткую паузу и снижение скорости, размер которого задаёт режим производительности. Если же пропало всё питание, доступ прерывается, а данные в кэше защищены батареями. По общему принципу кэш сохраняется на время отключения, и после включения система проходит рекавери: забирает сохранённое, приводит данные и метаданные в согласованное состояние и только потом отвечает хостам.</p>
+        <p>Из главы стоит унести и различие между плановым и аварийным. Плановая остановка идёт через graceful shutdown, после которого восстанавливать нечего, а обновление без простоя, по даташиту, не прерывает доступа к данным; по общему принципу оно идёт через failover и failback по одному контроллеру, и банк замечает только короткие паузы. Выбор режима производительности — это выбор между потолком скорости в норме и скоростью после отказа, и для базы процессинга, где падение производительности недопустимо, банк выбрал гарантированный режим.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Все отказы этой главы происходили внутри одной коробки, и система справлялась с ними сама. Но снапшоты живут в том же пуле, а пожар или отключение целого дата-центра не переживёт ни одна страховка внутри шасси. Следующая глава выходит за пределы СХД: как она встраивается в серверную инфраструктуру банка и как данные получают копию на второй площадке.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1 (две батареи, каждая обслуживает всю кэш-память; режим гарантированной производительности), с. 5 (обновление встроенного ПО без прерывания доступа, мониторинг состояний, уведомления, Call Home, фоновая проверка целостности), с. 6 (блоки питания 1+1 с горячей заменой).</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 13 (профиль нагрузки для 2 000 000+ IOPS), слайд 14 (обновление без потери доступа), слайд 17 (горячая замена батарей, «меньше прошиваемых компонентов»), слайд 21 (производительность при обслуживании батарей), слайды 28–29 (три режима производительности).</li>
+          <li><a href="https://web.archive.org/web/20260910111054/https://www.snia.org/sites/default/files/dictionary/SNIADictionary.pdf">SNIA Dictionary</a> (версия от 28.04.2026) — degraded mode, rebuild, failback, non-disruptive serviceability, non-disruptive upgrade, recovery, Operational Recovery.</li>
+          <li><a href="https://public.dhe.ibm.com/storage/EOS/flash_storwize/version86x/hardware_pdf/9k/fs9500_pdfguide.pdf">IBM FlashSystem 9500 Hardware Guide</a> — раздел «Batteries» (с. 34): ride-through пять секунд, сохранение кэша на системные накопители и штатное выключение, запуск только при достаточном заряде; с. 112: обновление узлов по одному; с. 117–118: процедуры «Powering off the system» и «Powering off a node canister».</li>
+          <li><a href="https://docs.netapp.com/us-en/ontap/upgrade/concept_upgrade_methods.html">NetApp ONTAP: Upgrade methods</a> — rolling upgrade: узел обновляется, пока партнёр обслуживает его данные, затем управление возвращается.</li>
+          <li><a href="https://docs.netapp.com/us-en/ontap/high-availability/ha_how_automatic_takeover_and_giveback_works.html">NetApp ONTAP: How automatic takeover and giveback work</a> — takeover и giveback в HA-паре, короткий перерыв при смене владельца.</li>
+          <li><a href="https://kb.netapp.com/on-prem/ontap/Ontap_OS/OS-KBs/NVRAM_purpose_during_ONTAP_outage">NetApp KB: NVRAM purpose during ONTAP outage</a> — прерванная запись остаётся в NVRAM и переигрывается при загрузке; согласованность за счёт указателей на старые данные.</li>
+          <li><a href="https://www.kernel.org/doc/html/latest/filesystems/ext4/journal.html">Linux kernel: ext4 Journal (jbd2)</a> — переигрывание журнала до последней завершённой транзакции и отбрасывание незавершённых.</li>
+          <li><a href="https://man7.org/linux/man-pages/man8/systemd-halt.service.8.html">systemd-halt.service(8)</a> — что Linux делает с файловыми системами и накопителями перед отключением питания.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

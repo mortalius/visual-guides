@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 4. Оперативная память и кэш — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="04-memory-cache">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 4 · ~15 мин</p>
+          <h1>Оперативная память и кэш</h1>
+          <p class="meta">Предыдущая: <a href="03-cpu.html">глава 3</a> · Следующая: <a href="05-pcie.html">глава 5</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, чем оперативная память отличается от накопителя, и назвать порядок задержек: наносекунды против десятков микросекунд;</li>
+              <li>найти на фото модуль памяти DIMM и отличить серверный RDIMM DDR5 от DDR4 по вырезу-ключу;</li>
+              <li>объяснить, что такое канал памяти и почему у Xeon 5-го поколения заполняют все восемь каналов;</li>
+              <li>назвать главные отличия DDR5 от DDR4 и объяснить, какие ошибки исправляет ECC;</li>
+              <li>объяснить на уровне интуиции, как кэш-память СХД ускоряет чтение и запись, и прочитать строку даташита «2048 или 1024 ГБ ECC RAM DDR5».</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Процессор из прошлой главы обрабатывает данные только тогда, когда они лежат рядом с ним, в памяти. Там же говорилось, что у каждого сокета своя память, но не говорилось, что это за память, как она подключена и сколько её нужно. А в даташите TATLIN.AFA память стоит в одном ряду с процессорами и накопителями среди причин, по которым система выдаёт 2 000 000 IOPS: «1 или 2 ТБ энергонезависимой кэш-памяти DDR5».</p>
+        <p>Для обычного сервера терабайт памяти — много. Для СХД это рабочий инструмент: большая часть памяти контроллера отдана под кэш, через который проходят данные хостов по дороге к накопителям и обратно. На созвонах звучат «планки», «каналы», «DDR5», «ECC», «запись легла в кэш». За этими словами стоят две вещи: сама память с её железом и то, как СХД превращает её в кэш.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Накопитель — устройство, на котором данные лежат постоянно и сохраняются при выключении питания, а задержка — время от отправки операции хостом до получения ответа, её меряют в миллисекундах и микросекундах (<a href="01-storage-basics.html">глава 1</a>). Процессор выполняет программу контроллера и стоит в сокете на системной плате, которая соединяет его с памятью и остальными устройствами; у каждого из двух процессоров контроллера своя, «близкая» память (<a href="03-cpu.html">глава 3</a>).</p>
+        </div>
+
+        <h2>Чем память отличается от накопителя</h2>
+        <p>Процессор не умеет работать с данными прямо на накопителе. Всё, что он обрабатывает, сначала копируется в <strong>оперативную память (RAM, random access memory)</strong> — память на микросхемах DRAM (dynamic RAM — так называется тип микросхем, из которых собирают оперативную память), из которой процессор читает и в которую пишет напрямую, байт за байтом, и которая хранит данные, только пока на неё подано питание. В памяти лежит то, с чем процессор работает сейчас, а всё остальное хранится на накопителях.</p>
+        <p>Разделение на две части держится на двух различиях. Первое — скорость. В таблице Питера Норвига «приблизительное время операций на типичном компьютере» чтение из оперативной памяти занимает около 100 наносекунд (нс, миллиардная доля секунды), а позиционирование головки жёсткого диска (накопителя с вращающимися магнитными пластинами) — около 8 миллисекунд. Флеш-накопитель, или SSD (накопитель на микросхемах флеш-памяти, без движущихся частей), намного быстрее жёсткого диска, но до памяти ему далеко: у серверного SSD Solidigm D7-P5520 по спецификации случайное чтение блока 4 КБ занимает 75 микросекунд. Получается, что ответ из памяти приходит примерно в 750 раз быстрее, чем с хорошего SSD.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Откуда читаются данные</th><th>Время одного обращения</th><th>Во сколько раз дольше, чем из памяти</th><th>Источник цифры</th></tr></thead>
+            <tbody>
+              <tr><td>Оперативная память</td><td>~100 нс</td><td>1</td><td>таблица Норвига</td></tr>
+              <tr><td>Флеш-накопитель SSD (случайное чтение 4 КБ)</td><td>75 мкс = 75 000 нс</td><td>~750</td><td>спецификация Solidigm D7-P5520</td></tr>
+              <tr><td>Жёсткий диск (позиционирование головки)</td><td>~8 мс = 8 000 000 нс</td><td>~80 000</td><td>таблица Норвига</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Второе различие — что происходит при отключении питания. Накопитель хранит данные годами без электричества, а оперативная память теряет содержимое, как только питание пропадает. Поэтому память не заменяет накопители, а работает рядом с ними: память быстрая, но теряет данные без питания, накопители медленнее, но хранят данные постоянно. Вся дальнейшая история с кэшем СХД — это попытка получить скорость памяти, не потеряв надёжности накопителей.</p>
+
+        <h2>Что такое «планка»</h2>
+        <p>Микросхемы оперативной памяти не впаивают в серверную плату по одной. Их собирают на <strong>модуле памяти (DIMM, dual in-line memory module)</strong> — небольшой длинной печатной плате с микросхемами DRAM и рядом контактов по нижнему краю, которую вставляют в разъём на системной плате. В разговоре модуль называют «планкой». Так объём памяти легко менять: добавить модули, заменить отказавший, поставить модули большей ёмкости.</p>
+        <p>Модули бывают нескольких типов. В обычных компьютерах стоят UDIMM (unbuffered DIMM). В серверах — RDIMM (registered DIMM): на таком модуле, кроме микросхем памяти, есть микросхема-регистр, через которую проходят команды от процессора к микросхемам памяти. У DDR5 вырезы-ключи на UDIMM и RDIMM разные, поэтому серверный модуль физически не встанет в разъём для настольного и наоборот. Дальше в главе речь идёт только о серверных RDIMM.</p>
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/c/c7/Micron_MTC40F204681RC48BA1R_20240407_076.jpg/1280px-Micron_MTC40F204681RC48BA1R_20240407_076.jpg" alt="Серверный модуль памяти Micron DDR5 RDIMM 64 ГБ: зелёная плата с двумя рядами чёрных микросхем, внизу золотистые контакты с вырезом немного левее середины" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Серверный модуль Micron DDR5-4800 RDIMM ёмкостью 64 ГБ с ECC. На что смотреть: два ряда чёрных микросхем DRAM, золотистые контакты по нижнему краю и вырез в ряду контактов — ключ, который не даёт вставить модуль в чужой разъём.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Micron_MTC40F204681RC48BA1R_20240407_076.jpg">Wikimedia Commons</a>, автор PantheraLeo1359531, CC BY 4.0</span></figcaption>
+        </figure>
+        <p>Настольный и серверный модули на вид похожи, отличить их помогают наклейка, регистр и число микросхем. Сравните на фото ниже.</p>
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/8/89/SK_hynix_16GB_DDR5-5600_UDIMM_HMCG78AGBUA084N_BA.jpg/1280px-SK_hynix_16GB_DDR5-5600_UDIMM_HMCG78AGBUA084N_BA.jpg" alt="Настольный модуль SK hynix DDR5 UDIMM 16 ГБ с двух сторон: сверху сторона с наклейкой «DDR5 UDIMM» без микросхем, снизу восемь чёрных микросхем, по четыре слева и справа, и маленький квадратный островок деталей в центре" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Так выглядит настольный модуль: SK hynix DDR5 UDIMM 16 ГБ, сверху — оборотная сторона, снизу — лицевая. На что смотреть: на наклейке прямо написано «UDIMM»; микросхем памяти всего восемь, по четыре по бокам, а в центре нет крупной микросхемы-регистра — там только маленький квадратный островок, микросхема питания модуля (о ней — в разделе про DDR5).
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:SK_hynix_16GB_DDR5-5600_UDIMM_HMCG78AGBUA084N_BA.jpg">Wikimedia Commons</a>, автор ITEagle Europe — Sebastiaan Broekhoven, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a3/Scan_des_Micron_MTC40F204681RC48BA1R_20240407_077cens.jpg/1280px-Scan_des_Micron_MTC40F204681RC48BA1R_20240407_077cens.jpg" alt="Оборотная сторона серверного модуля Micron DDR5 RDIMM 64 ГБ: наклейка «DDR5 EC8 RDIMM, 64GB 2RX4 PC5-4800B», двадцать чёрных микросхем памяти и в центре под наклейкой крупная микросхема с маркировкой M88DR5RCD01" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Тот же серверный модуль Micron DDR5 RDIMM, что на фото выше, с оборотной стороны. На что смотреть: на наклейке написано «RDIMM»; в центре под наклейкой — крупная микросхема с маркировкой M88DR5RCD01, это и есть регистр (RCD, registering clock driver — так называется регистр у DDR5). Микросхем памяти на каждой стороне по 20, всего 40, против восьми у настольного модуля; зачем серверу «лишние» микросхемы, объяснено ниже, в разделе про ECC.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Scan_des_Micron_MTC40F204681RC48BA1R_20240407_077cens.jpg">Wikimedia Commons</a>, автор PantheraLeo1359531, CC BY 4.0</span></figcaption>
+          </figure>
+        </div>
+        <p>Модули ставят в разъёмы вплотную к сокету процессора, рядами по обе его стороны. На фотографии ниже — серверная плата с двумя процессорами и 24 модулями DDR5: у каждого процессора свои ряды модулей, та самая «своя» память из прошлой главы.</p>
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/3/35/AMD_Epyc_9754_in_Dual-CPU-Socket-Serversystem_%28%E6%9E%81%E5%AE%A2%E6%B9%BEGeekerwan%29_07.png/1280px-AMD_Epyc_9754_in_Dual-CPU-Socket-Serversystem_%28%E6%9E%81%E5%AE%A2%E6%B9%BEGeekerwan%29_07.png" alt="Открытый корпус сервера: два процессора AMD EPYC, вокруг каждого ряды вставленных зелёных модулей памяти, слева вентиляторы" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Сервер с двумя процессорами AMD EPYC 9754 и 24 модулями DDR5-4800 общим объёмом 768 ГиБ. На что смотреть: модули стоят плотными рядами по бокам каждого процессора, защёлки разъёмов видны на концах модулей. Процессоры здесь AMD, и число каналов у них другое, чем у Intel Xeon, но принцип тот же: память стоит вплотную к своему процессору.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:AMD_Epyc_9754_in_Dual-CPU-Socket-Serversystem_(%E6%9E%81%E5%AE%A2%E6%B9%BEGeekerwan)_07.png">Wikimedia Commons</a>, кадр из видео 极客湾Geekerwan, CC BY 3.0</span></figcaption>
+        </figure>
+
+        <h2>Сколько дорог ведёт к памяти</h2>
+        <p>Модули подключаются к процессору не все вместе по одному проводу. Внутри процессора есть контроллер памяти, и от него к разъёмам идут несколько независимых путей. <strong>Канал памяти</strong> — независимый путь между контроллером памяти процессора и модулями, у которого своя пропускная способность; каналы работают одновременно, и их пропускные способности складываются.</p>
+        <p>У процессоров Intel Xeon 5-го поколения (Emerald Rapids) восемь каналов памяти DDR5 на процессор и до двух модулей на канал, то есть до 16 разъёмов на сокет. Скорость зависит от того, сколько модулей стоит в канале: с одним модулем на канал память работает на 5600 MT/s (миллионов передач в секунду), с двумя — на 4400 MT/s. Так указано в спецификации Intel ARK и в руководстве Lenovo по конфигурациям памяти для этих процессоров.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:04-memory-cache-1 -->
+<svg viewBox="0 0 960 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="04-memory-cache-1-title 04-memory-cache-1-desc" id="d-04-memory-cache-1-root">
+<title id="04-memory-cache-1-title">Процессор и восемь каналов памяти</title>
+<desc id="04-memory-cache-1-desc">Один процессор Intel Xeon 5-го поколения с контроллером памяти внутри и восемью каналами DDR5, к каждому из которых подключён свой модуль RDIMM с ECC.</desc>
+<defs>
+      <style>
+      #d-04-memory-cache-1-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-04-memory-cache-1-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-04-memory-cache-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-04-memory-cache-1-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-04-memory-cache-1-04-memory-cache-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-04-memory-cache-1-04-memory-cache-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="24" width="912" height="352" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="28" width="216" height="12" rx="2" fill="#f5f5f5"/>
+<text x="144.0" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">СИСТЕМНАЯ ПЛАТА КОНТРОЛЛЕРА ХРАНЕНИЯ</text>
+<path d="M 268,120 H 380" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 580,120 H 692" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 268,180 H 380" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 580,180 H 692" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 268,240 H 380" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 580,240 H 692" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 268,300 H 380" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M 580,300 H 692" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<rect x="298.0" y="100" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="324" y="109" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 1</text>
+<rect x="610.0" y="100" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="636" y="109" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 5</text>
+<rect x="298.0" y="160" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="324" y="169" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 2</text>
+<rect x="610.0" y="160" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="636" y="169" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 6</text>
+<rect x="298.0" y="220" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="324" y="229" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 3</text>
+<rect x="610.0" y="220" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="636" y="229" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 7</text>
+<rect x="298.0" y="280" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="324" y="289" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 4</text>
+<rect x="610.0" y="280" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="636" y="289" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">КАНАЛ 8</text>
+<rect x="68" y="96" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="68" y="96" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="76" y="104" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="90.0" y="113" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="168.0" y="128.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="692" y="96" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="692" y="96" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="700" y="104" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="714.0" y="113" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="792.0" y="128.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="68" y="156" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="68" y="156" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="76" y="164" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="90.0" y="173" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="168.0" y="188.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="692" y="156" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="692" y="156" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="700" y="164" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="714.0" y="173" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="792.0" y="188.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="68" y="216" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="68" y="216" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="76" y="224" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="90.0" y="233" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="168.0" y="248.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="692" y="216" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="692" y="216" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="700" y="224" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="714.0" y="233" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="792.0" y="248.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="68" y="276" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="68" y="276" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="76" y="284" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="90.0" y="293" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="168.0" y="308.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="692" y="276" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="692" y="276" width="200" height="48" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="700" y="284" width="28" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="714.0" y="293" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DIMM</text>
+<text x="792.0" y="308.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DDR5 RDIMM</text>
+<rect x="380" y="64" width="200" height="296" rx="6" fill="#f5f5f5"/>
+<rect x="380" y="64" width="200" height="296" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="388" y="72" width="24" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="400.0" y="81" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CPU</text>
+<text x="480.0" y="218.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Процессор</text>
+<text x="480.0" y="234.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">Intel Xeon 5-го поколения</text>
+<text x="480.0" y="247.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">контроллер памяти внутри</text>
+<text x="480.0" y="260.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">8 каналов DDR5-5600</text>
+</svg>
+<!-- /DIAGRAM:04-memory-cache-1 -->
+          </div>
+          <figcaption>Один процессор Xeon 5-го поколения: контроллер памяти внутри процессора и восемь каналов, по одному модулю RDIMM на канал. В двухсокетном контроллере такая картина повторяется у каждого процессора.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,24,912,352"><strong>Системная плата контроллера.</strong> Модули ставят в разъёмы вплотную к сокету, рядами по обе его стороны. В двухсокетном контроллере такая же картина у второго процессора, и у каждого своя, «близкая» память.</li>
+            <li data-box="378,62,204,300"><strong>Процессор Xeon 5-го поколения.</strong> Внутри него контроллер памяти, от которого к разъёмам идут восемь независимых каналов DDR5. Каналы работают одновременно, и их пропускные способности складываются.</li>
+            <li data-box="66,94,204,52"><strong>Модуль RDIMM.</strong> Плата с микросхемами DRAM и рядом контактов по нижнему краю, в разговоре — «планка». У серверного RDIMM есть ещё микросхема-регистр, через которую проходят команды от процессора к микросхемам памяти, а вырез-ключ не пускает его в разъём для UDIMM.</li>
+            <li data-box="270,98,108,28"><strong>Канал 1.</strong> Канал передаёт 64 бита, то есть 8 байт за одну передачу. На 5600 MT/s это 44,8 ГБ/с; для DDR4-3200 тот же расчёт даёт 25,6 ГБ/с.</li>
+            <li data-box="66,154,204,52"><strong>Модуль DDR5 изнутри.</strong> Модуль DDR5 разделён на два независимых подканала по 32 бита, и контроллер памяти ведёт к нему два обращения одновременно. Для СХД с множеством мелких независимых операций это главное отличие от единого 64-битного канала DDR4.</li>
+            <li data-box="270,158,108,28"><strong>Второй модуль в канале.</strong> Канал принимает до двух модулей, то есть до 16 разъёмов на сокет. С двумя модулями канал работает на 4400 MT/s вместо 5600, поэтому второй модуль ставят ради объёма, а не скорости.</li>
+            <li data-box="66,214,204,52"><strong>ECC на модуле.</strong> У серверного DDR5 RDIMM к каждому 32-битному подканалу добавлено 8 контрольных бит, всего 40. По ним контроллер памяти процессора при каждом чтении находит и на лету исправляет ошибочные биты; on-die ECC внутри микросхем ошибок на линиях до процессора не видит.</li>
+            <li data-box="270,218,108,28"><strong>Пустой канал.</strong> Канал без модуля не участвует в работе, и потолок падает пропорционально. В замере Lenovo четыре модуля в четырёх каналах дали 50 % возможной пропускной способности, а один модуль — 13 %.</li>
+            <li data-box="66,274,204,52"><strong>Питание модуля.</strong> У DDR5 на модуле своя микросхема управления питанием PMIC, а напряжение снижено с 1,2 до 1,1 В. Питание микросхем от этого чище на высоких скоростях.</li>
+            <li data-box="270,278,108,28"><strong>Сбалансированная конфигурация.</strong> Все заполненные каналы должны быть одинаковыми по объёму и числу модулей. Этого требуют руководства Lenovo по конфигурациям памяти для Xeon 4-го и 5-го поколений.</li>
+            <li data-box="582,98,108,28"><strong>Канал 5.</strong> Каналы 5–8 устроены так же, как 1–4, только разъёмы стоят по другую сторону процессора. Восемь каналов DDR5-5600 дают потолок около 358 ГБ/с на процессор, а для всей TATLIN.AFA даташит заявляет 50 ГБ/с.</li>
+            <li data-box="690,274,204,52"><strong>Модуль в восьмом канале.</strong> С ним заполнены все восемь каналов по одному модулю: в замере Lenovo это 100 %, самая быстрая конфигурация. Если добавить по второму модулю в каждый канал, получится 16 модулей на процессор и 76 %.</li>
+          </ul>
+        </figure>
+        <p>Пропускную способность канала можно посчитать. Канал передаёт 64 бита данных, то есть 8 байт за одну передачу; Kingston приводит пример для DDR4-3200: 3200 млн передач × 8 байт = 25,6 ГБ/с. Тот же расчёт для DDR5-5600 даёт пропускную способность одного канала, а умноженная на восемь каналов — потолок памяти одного процессора.</p>
+        <figure class="widget" data-kind="bars">
+          <figcaption>Пропускная способность памяти и всей СХД, ГБ/с: наведите на строку или выберите её</figcaption>
+          <table>
+            <thead><tr><th>Что пропускает данные</th><th>ГБ/с</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Один канал DDR4-3200</th><td>25,6</td></tr>
+              <tr><th scope="row">Один канал DDR5-5600</th><td>44,8</td></tr>
+              <tr data-detail="теоретический потолок"><th scope="row">Восемь каналов DDR5-5600, один процессор</th><td>≈358</td></tr>
+              <tr data-detail="заявлено в даташите"><th scope="row">Вся TATLIN.AFA</th><td>50</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <p>Это теоретический потолок, но порядок ясен: память одного процессора пропускает в разы больше данных, чем даташит заявляет для всей системы.</p>
+        <p>Отсюда правило: заполнять все каналы. Если поставить модули только в часть каналов, пустые каналы не участвуют в работе, и потолок падает пропорционально. Lenovo измерила это на двухсокетных серверах с Xeon 4-го и 5-го поколений и модулями RDIMM 32 ГБ.</p>
+        <figure class="widget" data-kind="slider" data-label="Сколько модулей установлено">
+          <figcaption>Замер Lenovo: доля возможной пропускной способности памяти в зависимости от числа модулей. Передвиньте ползунок</figcaption>
+          <table>
+            <thead><tr><th>Модули</th><th>Пропускная способность</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">один модуль</th><td>13 %</td></tr>
+              <tr><th scope="row">четыре модуля в четырёх каналах</th><td>50 %</td></tr>
+              <tr><th scope="row">восемь модулей в восьми каналах</th><td>100 %</td></tr>
+              <tr data-detail="Xeon 5-го поколения, второй модуль в канале снижает частоту с 5600 до 4400 MT/s"><th scope="row">16 модулей на процессор, по два на канал</th><td>76 %</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <p>Те же руководства требуют, чтобы все заполненные каналы были одинаковыми по объёму и числу модулей: такую конфигурацию называют сбалансированной.</p>
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Считать, что больше модулей — всегда быстрее. Объём растёт, а скорость нет: второй модуль в канале снижает частоту с 5600 до 4400 MT/s, и в замере Lenovo полностью заполненная конфигурация из 16 модулей на процессор Xeon 5-го поколения дала 76 % от возможной пропускной способности. Быстрее всего — по одному одинаковому модулю в каждом из восьми каналов; второй модуль в канал ставят ради объёма.</p>
+        </div>
+
+        <h2>DDR5 и чем он отличается от DDR4</h2>
+        <p><strong>DDR5</strong> — пятое поколение стандарта оперативной памяти DDR SDRAM, которое разработал отраслевой комитет JEDEC (спецификация JESD79-5 опубликована в июле 2020 года); первые модули DDR5 вышли в 2021 году. Поколения DDR между собой несовместимы: модуль DDR4 не встанет в разъём DDR5, потому что у них вырез-ключ в разных местах.</p>
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/d/d6/Two_8_GB_DDR4-2133_ECC_1.2_V_RDIMMs_%28straightened%29.jpg" alt="Серверный модуль памяти Crucial DDR4-2133 RDIMM 8 ГБ с наклейками, вырез в ряду контактов правее середины" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Модуль предыдущего поколения: Crucial DDR4-2133 RDIMM 8 ГБ с ECC, сторона с наклейками. На что смотреть: вырез в ряду контактов у обоих поколений недалеко от середины, но в разных местах; разница — несколько миллиметров, и на глаз её легко пропустить, особенно если модули сняты с разных сторон (снимок той же стороны DDR5 — выше, где наклейка «RDIMM»). Надёжнее читать наклейку: «PC4-…» и «DDR4» — это DDR4, «PC5-…» и «DDR5» — DDR5. В центре, частично под наклейкой, виден регистр: RDIMM были и в поколении DDR4.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Two_8_GB_DDR4-2133_ECC_1.2_V_RDIMMs_(straightened).jpg">Wikimedia Commons</a>, автор Dsimic, CC BY-SA 4.0</span></figcaption>
+        </figure>
+        <p>Внешне модули похожи, а внутри DDR5 переделан ради скорости и надёжности. Главные отличия по материалам Micron и Kingston собраны в таблице.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Что сравнивается</th><th>DDR4</th><th>DDR5</th><th>Что это даёт</th></tr></thead>
+            <tbody>
+              <tr><td>Скорость передачи</td><td>до 3200 MT/s</td><td>от 4800 MT/s; в стандарте JEDEC до 6400 MT/s, у Micron в линейке до 8800 MT/s</td><td>больше данных в секунду на канал</td></tr>
+              <tr><td>Напряжение питания</td><td>1,2 В</td><td>1,1 В</td><td>по оценке Kingston, около 20 % меньше потребление</td></tr>
+              <tr><td>Устройство модуля</td><td>один 64-битный канал данных</td><td>два независимых подканала по 32 бита (у серверных RDIMM — по 40 бит с учётом ECC)</td><td>контроллер памяти ведёт два обращения одновременно</td></tr>
+              <tr><td>Питание модуля</td><td>стабилизирует системная плата</td><td>своя микросхема управления питанием PMIC на модуле</td><td>чище питание микросхем на высоких скоростях</td></tr>
+              <tr><td>Исправление ошибок внутри микросхемы</td><td>нет</td><td>on-die ECC в каждой микросхеме DRAM</td><td>меньше сбоев внутри плотных микросхем</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/4/46/PMIC_chip_from_Hynix_DDR5.jpg/1280px-PMIC_chip_from_Hynix_DDR5.jpg" alt="Крупный план участка модуля DDR5: в центре чёрная квадратная микросхема с выводами по краям, вокруг три серых прямоугольных блока и много мелких светло-коричневых деталей" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Микросхема управления питанием PMIC с модуля SK hynix DDR5, крупным планом. На что смотреть: чёрная квадратная микросхема в окружении крупных серых прямоугольных катушек и мелких светлых конденсаторов. На целом модуле такой островок занимает место размером с ноготь в центре платы — на серверном модуле Micron в начале главы он у верхнего края посередине, на настольном SK hynix — в центре. У модулей DDR4 этого островка нет.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:PMIC_chip_from_Hynix_DDR5.jpg">Wikimedia Commons</a>, автор Bubba73, CC BY-SA 4.0</span></figcaption>
+        </figure>
+        <p>Для СХД из таблицы важнее всего скорость передачи и подканалы. Скорость определяет, сколько данных канал пропускает за секунду, а два подканала позволяют вести два обращения к модулю одновременно. Контроллер хранения обслуживает множество мелких независимых операций, и чем больше параллельных обращений к памяти выдерживает система, тем меньше операции ждут друг друга.</p>
+
+        <h2>Память, которая исправляет свои ошибки</h2>
+        <p>Изредка бит в микросхеме DRAM меняет значение сам по себе. Kingston связывает это с утечками в ячейках, вероятность которых растёт по мере того, как микросхемы становятся плотнее. В домашнем компьютере такая ошибка может пройти незамеченной. В СХД испорченный бит в памяти — это испорченные данные клиента, которые затем аккуратно запишутся на накопители и будут храниться с ошибкой.</p>
+        <p>Защита от этого — <strong>ECC (error correction code)</strong>: к каждой порции данных в памяти хранятся дополнительные контрольные биты, по которым контроллер памяти процессора при каждом чтении находит и на лету исправляет ошибочные биты. Для этого на модуле нужны дополнительные разряды памяти: у серверного DDR5 RDIMM к каждому 32-битному подканалу добавлено 8 бит для ECC, всего 40 бит на подканал, то есть на каждые четыре байта данных модуль хранит ещё один байт контрольных битов. Это видно и на фото серверного модуля Micron выше: на каждой его стороне 20 микросхем, а без ECC их было бы 16, — каждая пятая микросхема хранит контрольные биты. Работает ECC только в паре с процессором, который его поддерживает; у Xeon 5-го поколения поддержка ECC указана в спецификации.</p>
+        <p>У DDR5 есть ещё и on-die ECC из таблицы выше, и эти две защиты легко спутать. On-die ECC работает внутри каждой микросхемы и исправляет ошибки в её ячейках, но, как подчёркивает Kingston, не видит ошибок, возникших за пределами микросхемы, например на линиях между модулем и процессором. Поэтому серверам по-прежнему нужен ECC на уровне модуля и процессора, и именно его имеет в виду строка даташита «ECC RAM».</p>
+
+        <h2>Зачем СХД терабайт памяти</h2>
+        <p>Контроллеру хранения столько памяти нужно потому, что основная её часть уходит под <strong>кэш-память СХД</strong> — область оперативной памяти контроллеров, где СХД держит данные по пути между хостами и накопителями: недавно записанные и часто читаемые, чтобы отвечать хостам из памяти, а не с накопителей. Ценность такого буфера следует из таблицы в начале главы: обращение к памяти в сотни раз короче обращения к SSD. Хост, кроме того, ждёт сеть и программу контроллера, поэтому кэш не ускоряет ответ в сотни раз, а убирает из ожидания самую долгую часть — работу накопителя.</p>
+        <p>С чтением идея простая. Хост запросил блок данных; если этот блок недавно уже читали или записывали и он остался в кэше, контроллер отдаёт его из памяти, не обращаясь к накопителям. Если блока в кэше нет, контроллер читает его с накопителей, отдаёт хосту и оставляет копию в кэше на случай следующего запроса. В документации IBM о кэше SAN Volume Controller отмечено, что для чтения выигрыш от кэша самый заметный: каждое такое обращение экономит время обращения к накопителю.</p>
+        <p>С записью кэш работает ещё сильнее. Контроллер принимает данные хоста в память и сразу отвечает «записано», а на накопители переносит их позже, в фоне. В той же документации IBM это сформулировано коротко: запись в кэш попадает всегда. Хост не ждёт накопителей, и для базы процессинга карт с её мелкими записями по 8 КБ время ответа на запись складывается из работы памяти и программы контроллера.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:04-memory-cache-2 -->
+<svg viewBox="0 0 960 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="04-memory-cache-2-title 04-memory-cache-2-desc" id="d-04-memory-cache-2-root">
+<title id="04-memory-cache-2-title">Кэш между хостом и накопителями</title>
+<desc id="04-memory-cache-2-desc">Запись от хоста попадает в кэш-память СХД и сразу получает ответ, на накопители уходит позже; чтение обслуживается из кэша, если данные там есть, и с накопителей, если нет.</desc>
+<defs>
+      <style>
+      #d-04-memory-cache-2-root { --color-paper: #f5f5f5; --color-ink: #2d3142; --color-muted: #4f5d75; --color-accent: #eb6c36;
+      --font-sans: 'Geist', system-ui, sans-serif; --font-serif: 'Instrument Serif', 'Noto Serif', serif; --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #d-04-memory-cache-2-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #d-04-memory-cache-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-04-memory-cache-2-root .diagram-container { overflow-x: visible; }</style>
+<marker id="d-04-memory-cache-2-04-memory-cache-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="d-04-memory-cache-2-04-memory-cache-2-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="24" y="24" width="912" height="164" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="28" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="62.0" y="37" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ЗАПИСЬ</text>
+<rect x="24" y="212" width="912" height="164" rx="8" fill="#2d3142" fill-opacity="0.02" stroke="#2d3142" stroke-opacity="0.10" stroke-width="0.8"/>
+<rect x="36" y="216" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="62.0" y="225" fill="#2d3142" fill-opacity="0.40" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">ЧТЕНИЕ</text>
+<path d="M 256,100 H 380" fill="none" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#d-04-memory-cache-2-04-memory-cache-2-arrow-accent)"/>
+<path d="M 380,132 H 256" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-04-memory-cache-2-04-memory-cache-2-arrow)"/>
+<path d="M 580,116 H 704" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-04-memory-cache-2-04-memory-cache-2-arrow)"/>
+<path d="M 256,288 H 380" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-04-memory-cache-2-04-memory-cache-2-arrow)"/>
+<path d="M 380,320 H 256" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-04-memory-cache-2-04-memory-cache-2-arrow)"/>
+<path d="M 704,304 H 580" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#d-04-memory-cache-2-04-memory-cache-2-arrow)"/>
+<rect x="280.0" y="80" width="76" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="89" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЗАПИСЬ 8 КБ</text>
+<rect x="294.0" y="140" width="48" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="149" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ГОТОВО</text>
+<rect x="622.0" y="96" width="40" height="12" rx="2" fill="#f5f5f5"/>
+<text x="642" y="105" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ПОЗЖЕ</text>
+<rect x="294.0" y="268" width="48" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="277" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЧТЕНИЕ</text>
+<rect x="294.0" y="328" width="48" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="337" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ДАННЫЕ</text>
+<rect x="596.0" y="284" width="92" height="12" rx="2" fill="#f5f5f5"/>
+<text x="642" y="293" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ЕСЛИ НЕТ В RAM</text>
+<rect x="56" y="68" width="200" height="96" rx="6" fill="#f5f5f5"/>
+<rect x="56" y="68" width="200" height="96" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="64" y="76" width="28" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="78.0" y="85" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="156.0" y="122.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="156.0" y="138.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01</text>
+<rect x="380" y="68" width="200" height="96" rx="6" fill="#f5f5f5"/>
+<rect x="380" y="68" width="200" height="96" rx="6" fill="#eb6c36" fill-opacity="0.08" stroke="#eb6c36" stroke-width="1"/>
+<rect x="388" y="76" width="24" height="12" rx="2" fill="none" stroke="#eb6c36" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="400.0" y="85" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RAM</text>
+<text x="480.0" y="122.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Кэш-память СХД</text>
+<text x="480.0" y="138.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">DRAM контроллера</text>
+<text x="480.0" y="151.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">~100 нс</text>
+<rect x="704" y="68" width="200" height="96" rx="6" fill="#f5f5f5"/>
+<rect x="704" y="68" width="200" height="96" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="712" y="76" width="24" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="724.0" y="85" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SSD</text>
+<text x="804.0" y="122.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="804.0" y="138.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">флеш-накопители SSD</text>
+<text x="804.0" y="151.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">~75 мкс</text>
+<rect x="56" y="256" width="200" height="96" rx="6" fill="#f5f5f5"/>
+<rect x="56" y="256" width="200" height="96" rx="6" fill="#4f5d75" fill-opacity="0.10" stroke="#7a8399" stroke-width="1"/>
+<rect x="64" y="264" width="28" height="12" rx="2" fill="none" stroke="#7a8399" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="78.0" y="273" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HOST</text>
+<text x="156.0" y="310.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Хост</text>
+<text x="156.0" y="326.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">db-proc-01</text>
+<rect x="380" y="256" width="200" height="96" rx="6" fill="#f5f5f5"/>
+<rect x="380" y="256" width="200" height="96" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="388" y="264" width="24" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="400.0" y="273" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RAM</text>
+<text x="480.0" y="310.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Кэш-память СХД</text>
+<text x="480.0" y="326.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">DRAM контроллера</text>
+<text x="480.0" y="339.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">~100 нс</text>
+<rect x="704" y="256" width="200" height="96" rx="6" fill="#f5f5f5"/>
+<rect x="704" y="256" width="200" height="96" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="712" y="264" width="24" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-opacity="0.50" stroke-width="0.8"/>
+<text x="724.0" y="273" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SSD</text>
+<text x="804.0" y="310.0" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Накопители</text>
+<text x="804.0" y="326.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">флеш-накопители SSD</text>
+<text x="804.0" y="339.0" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">~75 мкс</text>
+</svg>
+<!-- /DIAGRAM:04-memory-cache-2 -->
+          </div>
+          <figcaption>Кэш-память СХД между хостом и накопителями. Запись: данные ложатся в кэш, хост сразу получает ответ, на накопители данные уходят позже. Чтение: если данные в кэше, ответ идёт из памяти; если нет, их сначала читают с накопителей.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="24,24,912,164"><strong>Запись.</strong> Контроллер принимает данные хоста в память и сразу отвечает «записано», а на накопители переносит их позже, в фоне. В документации IBM о кэше SAN Volume Controller сказано коротко: запись в кэш попадает всегда.</li>
+            <li data-box="24,212,912,164"><strong>Чтение.</strong> Блок, который недавно читали или записывали, контроллер отдаёт из памяти. По документации IBM для чтения выигрыш от кэша самый заметный: каждое попадание экономит обращение к накопителю.</li>
+            <li data-box="54,66,204,100"><strong>Хост.</strong> Сервер базы процессинга карт банка, который пишет транзакции мелкими блоками по 8 КБ. Время ответа на запись для него складывается из работы памяти и программы контроллера, а не накопителей.</li>
+            <li data-box="378,66,204,100"><strong>Кэш-память СХД.</strong> Область оперативной памяти контроллеров, где СХД держит недавно записанные и часто читаемые данные. В TATLIN.AFA это 1024 или 2048 ГБ DDR5 ECC RAM на систему, защищённые батареями: без защиты отключение питания уничтожило бы уже подтверждённые записи.</li>
+            <li data-box="702,66,204,100"><strong>Накопители.</strong> Флеш-накопители хранят данные постоянно, но отвечают дольше: у Solidigm D7-P5520 случайное чтение 4 КБ занимает 75 мкс, примерно в 750 раз дольше обращения к памяти.</li>
+            <li data-box="254,78,128,28"><strong>Запись 8 КБ.</strong> Блок транзакции от хоста ложится в оперативную память контроллера. Двухконтроллерные СХД обычно ещё копируют принятые данные в кэш второго контроллера, чтобы при отказе одного они остались у другого.</li>
+            <li data-box="254,126,128,28"><strong>Ответ «записано».</strong> Хост получает подтверждение, как только данные легли в память, и не ждёт накопителей. С этого момента данные подтверждены, но лежат только в оперативной памяти, поэтому кэш записи в СХД всегда защищают.</li>
+            <li data-box="578,94,128,28"><strong>Перенос на накопители.</strong> Контроллер переносит данные из кэша на накопители в фоне, уже после ответа хосту. В каком порядке запись проходит от хоста до накопителя, курс разбирает в главе 13.</li>
+            <li data-box="54,254,204,100"><strong>Хост ждёт не только памяти.</strong> Кроме кэша, в ответ на чтение входят сеть и программа контроллера. Поэтому кэш не ускоряет ответ в сотни раз, а убирает из ожидания самую долгую часть — работу накопителя.</li>
+            <li data-box="378,254,204,100"><strong>Кэш при чтении.</strong> Та же память, что и для записи: в карточке банка это 1 ТБ на систему. Часто читаемые данные отдаются из неё без обращения к накопителям.</li>
+            <li data-box="702,254,204,100"><strong>Накопители при чтении.</strong> Здесь лежат все данные, а в кэше — только недавно записанные и часто читаемые. К накопителям контроллер обращается, когда нужного блока в памяти нет.</li>
+            <li data-box="254,266,128,28"><strong>Запрос блока.</strong> Хост запрашивает блок данных, и контроллер сначала ищет его в кэше. Обращение к памяти занимает около 100 нс против 75 мкс у хорошего SSD.</li>
+            <li data-box="254,314,128,28"><strong>Ответ из памяти.</strong> Блок нашёлся в кэше, и контроллер отдаёт его хосту, не обращаясь к накопителям. Если блок пришлось читать с накопителей, ответ уходит по этой же стрелке, но позже.</li>
+            <li data-box="578,282,128,28"><strong>Промах кэша.</strong> Блока в памяти нет: контроллер читает его с накопителей, отдаёт хосту и оставляет копию в кэше на случай следующего запроса.</li>
+          </ul>
+        </figure>
+        <p>У такой записи есть цена, и она следует из первого раздела главы: пока данные лежат только в оперативной памяти, отключение питания их уничтожит, а хост уже получил ответ, что всё записано. Поэтому кэш записи в СХД всегда защищают. В TATLIN.AFA для этого служат батарейные модули на тыльной стороне шасси — в презентации платформы это сформулировано как «энергонезависимая кэш-память для чтения и записи, защищенная батареями». Двухконтроллерные СХД обычно добавляют и вторую защиту, которая уже упоминалась в главе о процессоре как общий приём, — копию принятых данных в кэше второго контроллера: если один контроллер откажет, данные останутся у второго.</p>
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Слово «кэш» в разговорах о железе означает две разные вещи. Кэш процессора — несколько уровней маленькой памяти внутри самого процессора (L1, L2 и следующие); в таблице Норвига обращение к L1 занимает 0,5 нс, к L2 — 7 нс. Кэш СХД — терабайт обычной оперативной памяти DDR5, в которой программа контроллера держит данные хостов. Когда на созвоне говорят «данные лежат в кэше» про операцию хоста, речь о втором.</p>
+        </div>
+        <p>Строки даташита TATLIN.AFA теперь читаются целиком. На странице характеристик: «Кэш-память DDR5: 2048 или 1024 ГБ ECC RAM», со сноской «объём может быть изменён». На слайде 22 презентации та же цифра — «2048/1024 ГБ ECC RAM кэш-памяти DDR5», с припиской «защищена батареями». Это объём на всю систему, то есть на два контроллера: оперативная память DDR5 в модулях RDIMM с ECC, под кэш для чтения и записи.</p>
+
+        <h2>Память в карточке инсталляции</h2>
+        <p>В <a href="03-cpu.html">главе 3</a> в карточку банка вошли процессоры: по два Xeon 5-го поколения в каждом контроллере, с ускорителями для компрессии. Теперь в карточке появилась строка о памяти. Из двух вариантов банк выбирает 1 ТБ, а вариант 2 ТБ оставляет на случай роста нагрузки.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Кэш-память</td><td>1 ТБ DDR5 ECC RAM на систему (даташит допускает 1024 или 2048 ГБ), защищена батареями</td><td>Записи транзакций по 8 КБ подтверждаются из памяти, а не с накопителей; часто читаемые данные отдаются из памяти без обращения к накопителям; ECC исправляет сбойные биты до того, как они попадут на накопители</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Оперативная память и накопитель решают разные задачи: память в сотни раз быстрее (около 100 нс против 75 мкс у хорошего SSD), но теряет данные без питания. В сервере память собрана в модули DIMM, серверные модули — RDIMM, и подключены они к процессору по каналам: у Xeon 5-го поколения восемь каналов DDR5 на процессор, и наибольшую пропускную способность даёт один одинаковый модуль в каждом канале. DDR5 быстрее и экономнее DDR4 и делит модуль на два подканала, а ECC исправляет случайные ошибки в памяти, без чего хранить чужие данные нельзя.</p>
+        <p>Терабайт памяти в TATLIN.AFA нужен ради кэша: запись подтверждается хосту, как только данные легли в память, а чтение часто обслуживается из памяти без обращения к накопителям. Строку «2048 или 1024 ГБ ECC RAM DDR5, защищена батареями» теперь можно разобрать по словам: объём на систему, тип модулей, коррекция ошибок и защита от потери питания.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Данные попадают в память контроллера не сами по себе: их приносят от хостов адаптеры ввода-вывода и уносят накопители, и все эти устройства соединены с процессором внутренними линиями. От этих линий зависит, сколько гигабайт в секунду вообще может дойти до кэша, и об этом <a href="05-pcie.html">глава 5</a>. Как батареи защищают кэш при отключении питания, как двухконтроллерные системы копируют кэш во второй контроллер и в каком порядке запись проходит от хоста до накопителя, курс разбирает в главах 9, 10 и 13.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1 (1 или 2 ТБ кэш-памяти DDR5 среди причин производительности), с. 2 (строка «Кэш-память DDR5: 2048 или 1024 ГБ ECC RAM» и сноска об объёме).</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 17 («энергонезависимая кэш-память для чтения и записи, защищенная батареями»), слайд 21 (батарейные модули для защиты данных в кэш-памяти), слайд 22 («2048/1024 ГБ ECC RAM кэш-памяти DDR5»).</li>
+          <li><a href="https://norvig.com/21-days.html">Peter Norvig: Teach Yourself Programming in Ten Years</a> — раздел Answers, таблица времени операций: обращение к памяти ~100 нс, позиционирование головки диска ~8 мс.</li>
+          <li><a href="https://lenovopress.lenovo.com/lp2077.pdf">Lenovo Press: ThinkSystem Solidigm P5520 NVMe SSDs</a> — таблица характеристик: случайное чтение 75 мкс (4 КБ, глубина очереди 1).</li>
+          <li><a href="https://www.intel.com/content/www/us/en/products/sku/237250/intel-xeon-platinum-8580-processor-300m-cache-2-00-ghz/specifications.html">Intel ARK: Xeon Platinum 8580</a> — пример модели Xeon 5-го поколения: DDR5 5600 MT/s при одном модуле на канал, 8 каналов памяти, поддержка ECC.</li>
+          <li><a href="https://lenovopress.lenovo.com/lp2000-balanced-memory-configurations-4th-5th-gen-2s-intel-processors">Lenovo Press: Balanced Memory Configurations for 4th/5th Gen Intel Xeon</a> — 8 каналов и до 2 модулей на канал, 5600/4400 MT/s, правила сбалансированной конфигурации, относительная пропускная способность при 1, 4, 8 и 16 модулях.</li>
+          <li><a href="https://media.kingston.com/kingston/articles/MKF_954-DDR5-Collateral_us.pdf">Kingston: DDR5 Memory Standard</a> — JEDEC и год выхода DDR5, утечки в ячейках, 4800 против 3200 MT/s, 1,1 В, PMIC, два 32-битных подканала и 40 бит у RDIMM с ECC, ключи UDIMM/RDIMM, on-die ECC и его границы, расчёт ГБ/с для DDR4-3200.</li>
+          <li><a href="https://en.wikipedia.org/wiki/DDR5_SDRAM">Wikipedia: DDR5 SDRAM</a> — публикация JESD79-5 комитетом JEDEC в июле 2020 года, RDIMM с дополнительной схемой между контроллером памяти и микросхемами, ECC на модуле и on-die ECC как разные механизмы.</li>
+          <li><a href="https://www.micron.com/products/memory/dram-components/ddr5-sdram">Micron: DDR5 SDRAM</a> — таблица DDR4 против DDR5: скорости, напряжения, длина пакета, банки, on-die ECC.</li>
+          <li><a href="https://www.redbooks.ibm.com/redpapers/pdfs/redp4426.pdf">IBM Redpaper: SAN Volume Controller 4.2.1 Cache Partitioning</a> — как кэш контроллера хранения обслуживает запись и чтение: запись всегда проходит через кэш, чтение из кэша экономит обращение к накопителю, данные в кэше теряются при отключении питания без защиты.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

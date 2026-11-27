@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Шпаргалка — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="91-cheatsheet">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Справочник</p>
+          <h1>Шпаргалка</h1>
+        </header>
+
+        <p>Главное из курса на одной странице: величины, которые чувствует пользователь, карта железа TATLIN.AFA, путь записи, числа карточки банка и сравнение протоколов. Объяснения — в главах по ссылкам.</p>
+
+        <h2>Пять величин для пользователя</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Величина</th><th>Что это</th><th>Требование банка</th><th>От чего зависит в СХД</th></tr></thead>
+            <tbody>
+              <tr><td>Ёмкость</td><td>Сколько данных помещается</td><td>20 ТБ</td><td>Накопители, схема защиты, пул, компрессия (<a href="08-drives.html">8</a>, <a href="14-data-protection.html">14</a>, <a href="15-pools-thin.html">15</a>)</td></tr>
+              <tr><td>IOPS</td><td>Операций ввода-вывода в секунду</td><td>200 000 по 8 КБ</td><td>Ядра, очереди, протокол, кэш (<a href="03-cpu.html">3</a>, <a href="12-access-protocols.html">12</a>, <a href="13-io-path.html">13</a>)</td></tr>
+              <tr><td>Пропускная способность</td><td>Данных в секунду, ГБ/с (сеть — в Гбит/с)</td><td>1,6 ГБ/с, по сети не меньше 12,8 Гбит/с</td><td>Порты frontend, PCIe, накопители (<a href="05-pcie.html">5</a>, <a href="07-network-cards.html">7</a>)</td></tr>
+              <tr><td>Задержка</td><td>Время от отправки операции до ответа</td><td>меньше 1 мс</td><td>Сеть, очереди, ядро, кэш; накопители — только при промахе или переполнении кэша (<a href="13-io-path.html">13</a>)</td></tr>
+              <tr><td>Доступность</td><td>Доля времени, когда система работает</td><td>99,999 % (около 5 мин простоя в год)</td><td>Резервирование всех компонентов, failover, multipath, обновление без простоя (<a href="10-dual-controllers.html">10</a>, <a href="16-failures-recovery.html">16</a>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Формулы: пропускная способность = IOPS × размер операции (200 000 × 8 КБ = 1,6 ГБ/с); операций внутри системы = IOPS × задержка (закон Литтла: 200 000 × 1 мс = 200).</p>
+
+        <h2>Карта железа TATLIN.AFA</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Компонент</th><th>Что делает</th><th>У банка</th><th>Глава</th></tr></thead>
+            <tbody>
+              <tr><td>Шасси</td><td>Корпус для всего</td><td>2U, спереди 24 отсека, сзади 2 блока питания и 2 контроллера</td><td><a href="02-afa-tour.html">2</a></td></tr>
+              <tr><td>Контроллеры хранения</td><td>Принимают запросы хостов и работают с накопителями</td><td>2, Symmetric Active-Active, интерконнект RDMA 200 Гбит/с</td><td><a href="10-dual-controllers.html">10</a></td></tr>
+              <tr><td>Процессоры</td><td>Выполняют программу контроллера</td><td>2 × Intel Xeon 5-го поколения на контроллер, ускорители QAT для компрессии</td><td><a href="03-cpu.html">3</a></td></tr>
+              <tr><td>Кэш-память</td><td>Принимает записи и отдаёт частые чтения из памяти</td><td>1 ТБ DDR5 ECC на систему</td><td><a href="04-memory-cache.html">4</a></td></tr>
+              <tr><td>Шина и слоты</td><td>Связывают процессор с картами и накопителями</td><td>PCIe Gen5; 5 слотов x16 на контроллер, один зарезервирован под полки S24N</td><td><a href="05-pcie.html">5</a>, <a href="06-card-form-factors.html">6</a></td></tr>
+              <tr><td>Frontend</td><td>Порты для хостов</td><td>FC 32 Гбит/с для серверов БД; Ethernet 25 Гбит/с для iSCSI (репликация, тестовая среда)</td><td><a href="07-network-cards.html">7</a></td></tr>
+              <tr><td>Backend</td><td>Связь с внешними полками</td><td>RoCE к полкам S24N (планируется)</td><td><a href="07-network-cards.html">7</a></td></tr>
+              <tr><td>Порт управления</td><td>Настройка и мониторинг</td><td>2 × 1 Гбит/с, RJ45, отдельная сеть управления</td><td><a href="02-afa-tour.html">2</a>, <a href="07-network-cards.html">7</a></td></tr>
+              <tr><td>Накопители</td><td>Хранят данные постоянно</td><td>24 × NVMe SSD U.2 3,84 ТБ, 1 DWPD, горячая замена</td><td><a href="08-drives.html">8</a></td></tr>
+              <tr><td>Питание</td><td>Питает шасси и защищает кэш</td><td>2 × CRPS 3200 Вт по схеме 1+1; 2 батарейных модуля, каждый держит весь кэш</td><td><a href="09-power.html">9</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Путь записи 8 КБ</h2>
+        <ol>
+          <li>СУБД на <code>db-proc-01</code> отправляет запись → файловая система хоста переводит её в номера блоков ресурса → multipath выбирает один из четырёх путей.</li>
+          <li>HBA и сеть FC доставляют команду SCSI и данные → карта FC в контроллере принимает их → по PCIe данные идут к процессору.</li>
+          <li>Ядро ставит команду в очередь и кладёт 8 КБ в кэш-память → по общему принципу двухконтроллерных СХД копия уходит в кэш второго контроллера.</li>
+          <li><strong>Подтверждение записи</strong>: хост получает ответ из кэша. Здесь кончается задержка, которую видит банк.</li>
+          <li>Позже слив кэша сжимает данные (LZ4), записывает место в карту косвенной адресации и раскладывает страйпом T-RAID 14+2 на NVMe SSD.</li>
+        </ol>
+        <p>Накопители входят в задержку записи, только если кэш переполнен; при чтении — при промахе мимо кэша (<a href="13-io-path.html">глава 13</a>, <a href="18-synthesis.html">глава 18</a>).</p>
+
+        <h2>Защита и пул в карточке банка</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Глава</th></tr></thead>
+            <tbody>
+              <tr><td>Схема защиты</td><td>T-RAID 14+2: 14 / 16 = 87,5 % страйпа под данные, переживает отказ любых двух накопителей</td><td><a href="14-data-protection.html">14</a></td></tr>
+              <tr><td>Ёмкость (слайд 36)</td><td>Сырая 92,16 ТБ → под данные 76,8 ТБ; затраты на защиту 15,06 ТБ; служебная ёмкость 0,30 ТБ</td><td><a href="14-data-protection.html">14</a>, <a href="15-pools-thin.html">15</a></td></tr>
+              <tr><td>Резерв для ребилда</td><td>Распределённый по всем накопителям; в лимитах до 8 × объём накопителя</td><td><a href="14-data-protection.html">14</a></td></tr>
+              <tr><td>Пул</td><td>1 пул на 24 накопителя (в системе до 2 пулов)</td><td><a href="15-pools-thin.html">15</a></td></tr>
+              <tr><td>Ресурс</td><td>Тонкий, 20 ТБ, компрессия LZ4 с гранулярностью 4 КБ; на хосте нужен регулярный TRIM/UNMAP (от 64 КБ до 10 ГБ за операцию)</td><td><a href="15-pools-thin.html">15</a></td></tr>
+              <tr><td>Снапшоты</td><td>Ежедневный, не больше 16 на ресурс; защищает от логических ошибок, но не от потери пула</td><td><a href="15-pools-thin.html">15</a></td></tr>
+              <tr><td>Режим производительности</td><td>Гарантированная производительность: требуемый уровень сохраняется при потере одного контроллера (по внутренним тестам YADRO)</td><td><a href="16-failures-recovery.html">16</a></td></tr>
+              <tr><td>Репликация</td><td>Асинхронная по iSCSI на вторую площадку; RPO 15 мин (допустимо 5 мин – 2 ч); RTO — по регламенту банка, 30 мин как пример</td><td><a href="17-infrastructure.html">17</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Протоколы доступа</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Протокол</th><th>Команды</th><th>Сеть</th><th>Что нужно</th><th>Тыс. IOPS, 8 КБ запись, 0,5 мс</th></tr></thead>
+            <tbody>
+              <tr><td>FCP</td><td>SCSI</td><td>Fibre Channel</td><td>HBA FC, отдельные коммутаторы FC</td><td>330,9 (другая тестовая система)</td></tr>
+              <tr><td>iSCSI</td><td>SCSI</td><td>Ethernet, TCP/IP</td><td>Обычная сетевая карта и IP-сеть; CHAP</td><td>389,2</td></tr>
+              <tr><td>NVMe/TCP</td><td>NVMe</td><td>Ethernet, TCP/IP</td><td>Обычная сетевая карта и IP-сеть</td><td>573,9</td></tr>
+              <tr><td>NVMe/RoCE</td><td>NVMe</td><td>Ethernet без потерь, RoCE v2</td><td>ConnectX-5 или новее, PFC и ECN на всём пути, выделенные порты СХД</td><td>690,6 (версия ПО v4.1.0)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Числа — внутренний тест YADRO (слайд 46): порядок величин, а не точная разница между протоколами (<a href="12-access-protocols.html">глава 12</a>).</p>
+
+        <h2>Кого о чём спросить</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Вопрос</th><th>К кому</th><th>Глава</th></tr></thead>
+            <tbody>
+              <tr><td>Что значат <code>manbat</code>, <code>manfab</code>, <code>RQ balancer</code>, «рассадка ядер», «слив кэша», «рекавери» в команде</td><td>Коллеги по команде: это внутренние названия команды</td><td><a href="90-glossary.html">глоссарий</a></td></tr>
+              <tr><td>Как TATLIN.OS устроена внутри: зеркалирование кэша, порядок шагов записи, порядок обновления</td><td>Разработчики TATLIN.OS: в открытых материалах YADRO это не описано</td><td><a href="10-dual-controllers.html">10</a>, <a href="13-io-path.html">13</a>, <a href="16-failures-recovery.html">16</a></td></tr>
+              <tr><td>Какие файлы занимают место на ресурсе, кто менял файл</td><td>Администратор сервера: блочная СХД о файлах не знает</td><td><a href="11-block-file-access.html">11</a></td></tr>
+              <tr><td>Сколько IOPS останется после отказа контроллера и сколько длится пауза</td><td>Тестовый отказ на своём профиле нагрузки</td><td><a href="16-failures-recovery.html">16</a>, <a href="18-synthesis.html">18</a></td></tr>
+              <tr><td>Каким должен быть RTO</td><td>Регламент банка; проверяется учениями всей цепочки</td><td><a href="17-infrastructure.html">17</a></td></tr>
+              <tr><td>Продуктовое обучение по TATLIN.AFA</td><td>YADRO: курс «Архитектура и возможности TATLIN.AFA»</td><td><a href="18-synthesis.html">18</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 3. Процессор: мозг контроллера — Как устроена СХД</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="03-cpu">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 3 · ~15 мин</p>
+          <h1>Процессор: мозг контроллера</h1>
+          <p class="meta">Предыдущая: <a href="02-afa-tour.html">глава 2</a> · Следующая: <a href="04-memory-cache.html">глава 4</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, что такое ядро, сокет и частота и почему контроллеру СХД нужно много ядер;</li>
+              <li>объяснить на уровне интуиции, что такое NUMA и почему процессору «своя» память ближе чужой;</li>
+              <li>объяснить, зачем в процессор встроен аппаратный ускоритель и как он снижает цену сжатия данных;</li>
+              <li>прочитать строки даташита TATLIN.AFA о процессорах и ускорителях и сказать, что из них следует для IOPS.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Экскурсия по шасси закончилась на двух контроллерах хранения: снаружи это два одинаковых модуля с портами на тыльной стороне. Всё, что СХД делает с данными, происходит внутри них, и главный исполнитель там — процессор. От него зависит, сколько операций в секунду контроллер успевает обработать, сколько стоит сжатие данных и что будет с производительностью, когда нагрузка растёт.</p>
+        <p>На созвонах о процессорах говорят коротко: «два сокета», «столько-то ядер», «NUMA», «уходим на QAT». Без этих понятий непонятно, почему в даташите TATLIN.AFA рядом с IOPS стоит строка «4 процессора Intel Xeon 5 поколения» и почему отдельно сказано про встроенные ускорители.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>СХД обслуживает операции ввода-вывода от хостов, и одна из главных её величин — IOPS, число таких операций в секунду (<a href="01-storage-basics.html">глава 1</a>). В шасси TATLIN.AFA два контроллера хранения: это вычислительные модули, которые принимают запросы хостов и работают с накопителями (<a href="02-afa-tour.html">глава 2</a>). Эта глава открывает контроллер и начинает с его главного компонента.</p>
+        </div>
+
+        <h2>Почему СХД — это прежде всего вычисления</h2>
+        <p>Со стороны кажется, что СХД просто перекладывает байты из сети на накопители. На деле каждая операция ввода-вывода — это работа программы, которую выполняет процессор контроллера. Хост прислал запрос на запись 8 КБ: контроллер разбирает запрос, пришедший по сети, определяет, к каким данным он относится, кладёт данные в память, в двухконтроллерной системе обычно отправляет копию второму контроллеру, рассчитывает контрольные данные, которые позволят восстановить информацию при отказе накопителя, при необходимости сжимает данные и только потом пишет их на накопители. Чтение проходит похожую цепочку в обратную сторону.</p>
+        <p>Поэтому производительность СХД упирается не только в накопители, но и в то, сколько таких цепочек процессор успевает выполнить в секунду. Если взять условное значение и считать, что на одну операцию уходит 10 микросекунд работы процессора, то одна вычислительная единица успеет 100 000 операций в секунду, а для 1 000 000 IOPS таких единиц нужно десять, работающих одновременно. Число здесь взято для арифметики, но пропорция верна всегда: IOPS контроллера растут с числом параллельно работающих исполнителей и с тем, как быстро каждый из них справляется со своей частью.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Что делает контроллер с операцией</th><th>Чем это нагружает процессор</th></tr></thead>
+            <tbody>
+              <tr><td>Принимает и разбирает запрос хоста</td><td>Каждый запрос — набор проверок и переходов в программе</td></tr>
+              <tr><td>Решает, где на накопителях лежат нужные данные</td><td>Поиск по служебным таблицам в памяти</td></tr>
+              <tr><td>Копирует данные во второй контроллер (общий приём двухконтроллерных СХД)</td><td>Подготовка и отправка копии</td></tr>
+              <tr><td>Считает контрольные данные для защиты от отказа накопителя</td><td>Арифметика над каждым записанным байтом</td></tr>
+              <tr><td>Сжимает данные (если включено)</td><td>Самая тяжёлая арифметика в списке; её можно передать ускорителю</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Процессор, плата и сокет</h2>
+        <p><strong>Процессор (CPU, central processing unit)</strong> — микросхема, которая выполняет команды программ: всё, что контроллер делает с данными, в итоге превращается в поток команд для неё. Процессор не работает сам по себе. Он установлен на <strong>системную плату</strong> — печатную плату, которая соединяет процессор с памятью, платами подключения, накопителями и питанием и на которой эти компоненты физически стоят.</p>
+        <p>Серверный процессор не припаивают к плате, а ставят в <strong>сокет</strong> — разъём на системной плате, в который устанавливается один процессор и через который идут все его электрические соединения с остальной системой. Число сокетов на плате определяет, сколько процессоров в ней может работать. Процессоры Intel Xeon 5-го поколения ставятся в сокет FCLGA4677. LGA (land grid array) означает, что на нижней стороне процессора нет ножек: там тысячи плоских контактных площадок, а пружинные контакты находятся в самом сокете.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/7/74/Intel_LGA4677_E1A_vs_E1B_IMGP8490_smial_wp.jpg/1280px-Intel_LGA4677_E1A_vs_E1B_IMGP8490_smial_wp.jpg" alt="Два серверных процессора Intel Xeon W в чёрных монтажных рамках с надписью LGA-4677, вид сверху на металлическую крышку" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Процессоры Intel Xeon W для сокета LGA 4677 (того же типа, что у Xeon 5-го поколения) сверху: видна металлическая крышка. Процессор лежит в монтажной рамке, с ней его ставят в сокет.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Intel_LGA4677_E1A_vs_E1B_IMGP8490_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/20/Intel_LGA4677_E1A_vs_E1B_IMGP8491_smial_wp.jpg/1280px-Intel_LGA4677_E1A_vs_E1B_IMGP8491_smial_wp.jpg" alt="Те же два процессора Intel Xeon W снизу: поле из тысяч плоских золотистых контактных площадок" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Те же процессоры снизу. На что смотреть: ножек нет, вся нижняя сторона покрыта плоскими контактными площадками. Так выглядит корпус LGA.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Intel_LGA4677_E1A_vs_E1B_IMGP8491_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+          </figure>
+        </div>
+
+        <div class="photo-row">
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/c/c3/Intel_socket_4677_IMGP8495_smial_wp.jpg/1280px-Intel_socket_4677_IMGP8495_smial_wp.jpg" alt="Пустой сокет LGA 4677 на системной плате, закрытый чёрной пластиковой крышкой с надписями LGA-4677 и DO NOT TOUCH SOCKET CONTACTS; сверху и снизу длинные слоты для памяти" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Тот же сокет LGA 4677, каким плата приходит с завода: процессора нет, сокет закрыт чёрной пластиковой крышкой. На что смотреть: крупная надпись LGA-4677 и предупреждение DO NOT TOUCH SOCKET CONTACTS («не трогайте контакты сокета»). Крышка бережёт хрупкие пружинные контакты, её снимают только перед установкой процессора.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Intel_socket_4677_IMGP8495_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+        </figure>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/1/17/Intel_socket_4677_IMGP8499_smial_wp.jpg/1280px-Intel_socket_4677_IMGP8499_smial_wp.jpg" alt="Сокет LGA 4677 на системной плате: металлическая рамка с полем пружинных контактов, сверху и снизу длинные слоты для модулей памяти" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Сокет LGA 4677 на системной плате Supermicro, защитная крышка снята. На что смотреть: поле пружинных контактов внутри металлической рамки (на рамке надпись LGA-4677) и длинные слоты для памяти сверху и снизу вплотную к сокету. Память ставят как можно ближе к процессору.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Intel_socket_4677_IMGP8499_smial_wp.jpg">Wikimedia Commons</a>, автор Smial, Free Art License</span></figcaption>
+        </figure>
+        </div>
+
+        <h2>Ядра и частота</h2>
+        <p>Внутри современного процессора не один исполнитель, а много. <strong>Ядро</strong> — самостоятельный вычислительный блок внутри процессора, который выполняет свой поток команд независимо от соседних ядер. Процессор с 60 ядрами одновременно ведёт 60 независимых потоков работы. В примере из прошлого раздела «вычислительная единица» — это и есть ядро. В семействе Intel Xeon 5-го поколения у старших моделей (Xeon Platinum 8500) до 64 ядер на процессор.</p>
+        <p>Скорость одного ядра задаёт <strong>частота</strong> — число тактов, которые ядро выполняет за секунду. Её измеряют в гигагерцах: 2 ГГц означают 2 миллиарда тактов в секунду. Например, у Xeon Platinum 8580, одной из моделей этого семейства (не обязательно той, что стоит в TATLIN), 60 ядер, базовая частота 2,0 ГГц, а максимальная — 4,0 ГГц: до неё процессор автоматически разгоняет ядро, когда позволяют нагрев и питание (Intel называет этот режим Turbo Boost).</p>
+        <p>Для СХД число ядер обычно важнее частоты. Запросы приходят от многих хостов одновременно, и каждый можно обработать независимо, поэтому каждое дополнительное ядро прямо добавляет операций в секунду. Частота сильнее влияет на задержку отдельной операции, а число ядер — на IOPS: сколько операций контроллер ведёт параллельно.</p>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Сравнивать процессоры по одной частоте. Процессор 4 ГГц с 8 ядрами быстрее отвечает на одиночный запрос, но под нагрузкой сотен тысяч операций в секунду проигрывает процессору 2 ГГц с 60 ядрами: у второго суммарно около 120 миллиардов тактов в секунду против 32. Для СХД сравнивают оба числа сразу.</p>
+        </div>
+
+        <figure class="widget" data-kind="bars" data-ratio="1/0" data-ratio-label="ГГц на ядро">
+          <figcaption>Ядра и суммарные такты двух процессоров из примера: наведите на строку, чтобы сравнить</figcaption>
+          <table>
+            <thead><tr><th>Процессор</th><th>Ядер</th><th>Млрд тактов в секунду</th></tr></thead>
+            <tbody>
+              <tr data-detail="быстрее отвечает на одиночный запрос"><th scope="row">Высокая частота, мало ядер</th><td>8</td><td>32</td></tr>
+              <tr data-detail="выигрывает под нагрузкой сотен тысяч операций в секунду"><th scope="row">Низкая частота, много ядер</th><td>60</td><td>120</td></tr>
+            </tbody>
+          </table>
+        </figure>
+
+        <h2>Два процессора в каждом контроллере</h2>
+        <p>Одному процессору можно добавить ядер, но не бесконечно, поэтому серверные платы делают с двумя сокетами. Процессоры Xeon 5-го поколения рассчитаны на платы с одним или двумя сокетами. Два процессора на одной плате связаны каналом UPI (Ultra Path Interconnect) — прямым соединением процессор–процессор, по которому они обмениваются данными. У Xeon 5-го поколения до четырёх таких каналов со скоростью до 20 GT/s, то есть 20 миллиардов передач в секунду.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Intel_S2600CP4.jpg/1280px-Intel_S2600CP4.jpg" alt="Двухсокетная серверная плата Intel S2600CP4: два процессора под радиаторами, вокруг каждого по восемь слотов памяти" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Двухсокетная серверная плата Intel S2600CP4 (более старое поколение, сокет LGA 2011). На что смотреть: два процессора под радиаторами, и у каждого рядом свои ряды слотов памяти, по четыре сверху и снизу. Это и есть «своя» память каждого сокета.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Intel_S2600CP4.jpg">Wikimedia Commons</a>, автор Phiarc, CC BY-SA 4.0</span></figcaption>
+        </figure>
+
+        <p>В собранном сервере сам процессор сверху не виден: на нём стоит радиатор, как на плате выше.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/c/c2/1U_rack_mount_server_cooling_system_fan_heat-sink.jpg" alt="Сервер высотой 1U со снятой крышкой: низкий медный ребристый радиатор на процессоре, рядом память, спереди ряд маленьких вентиляторов, справа блок питания" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Так выглядит место процессора внутри типичного стоечного сервера высотой 1U (старая модель, не TATLIN). На что смотреть: низкий медный блок из тонких рёбер — это радиатор, металлический теплоотвод, он прижат винтами прямо к процессору и скрывает его. Своего вентилятора у радиатора нет: воздух сквозь рёбра гонит ряд маленьких вентиляторов шасси (внизу кадра).
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:1U_rack_mount_server_cooling_system_fan_heat-sink.jpg">Wikimedia Commons</a>, автор Tobias Maier, CC0</span></figcaption>
+        </figure>
+
+        <p>В TATLIN.AFA тот же принцип. Даташит называет «4 процессора Intel Xeon 5 поколения» на систему, а в презентации платформы TATLIN.X сказано «до 2х процессоров на каждый контроллер». Контроллеров два, значит в каждом стоят два процессора на двухсокетной плате. Конкретная модель процессора и число ядер в открытых материалах YADRO не названы.</p>
+        <p>Даташит не связывает 2 000 000 IOPS только с процессорами: эту цифру YADRO объясняет сочетанием процессоров, флеш-накопителей, быстрого способа подключения хостов, большого объёма памяти и одновременной работы двух контроллеров. Процессоры здесь — одно из звеньев цепочки, но без достаточного числа ядер остальные звенья простаивали бы.</p>
+
+        <h2>Близкая и дальняя память</h2>
+        <p>Второй сокет добавляет ядер, но вместе с ними появляется неравенство. У каждого процессора есть своя рабочая память, подключённая прямо к нему: в ней процессор держит данные, пока с ними работает. Есть у него и свои устройства — сетевые карты и накопители, подключённые к нему по внутреннему интерфейсу. Когда ядру процессора 0 нужны данные, лежащие в памяти процессора 1, запрос идёт через UPI и через соседний процессор. Это работает, но дольше, чем обращение к своей памяти.</p>
+        <p>Такое устройство называется <strong>NUMA (Non-Uniform Memory Access, неоднородный доступ к памяти)</strong> — архитектура, в которой время доступа к памяти зависит от того, какому процессору она принадлежит: к своей быстрее, к чужой медленнее. Документация ядра Linux описывает это так: система делится на узлы, в каждом узле свои процессоры, память и устройства ввода-вывода, и доступ внутри своего узла быстрее и даёт большую пропускную способность, чем доступ к удалённому. В двухсокетной плате узлов обычно два, по одному на сокет.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:03-cpu-1 -->
+<svg viewBox="0 0 960 424" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="03-cpu-1-title 03-cpu-1-desc" id="d-03-cpu-1-root">
+<title id="03-cpu-1-title">Двухсокетный контроллер и NUMA</title>
+<desc id="03-cpu-1-desc">В контроллере два процессора, у каждого своя память и свои подключённые карты и накопители; процессоры связаны каналом UPI, и обращение к памяти или устройствам соседнего сокета идёт через него.</desc>
+<defs>
+      <style>
+      #d-03-cpu-1-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-03-cpu-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-03-cpu-1-root .diagram-container { overflow-x: visible; }</style><marker id="d-03-cpu-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker><marker id="d-03-cpu-1-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="32" y="64" width="424" height="288" rx="6" fill="#2d3142" fill-opacity="0.03" stroke="#2d3142" stroke-opacity="0.22" stroke-width="0.8"/>
+<rect x="44" y="58" width="143" height="12" rx="2" fill="#f5f5f5"/>
+<text x="52" y="67" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">СОКЕТ 0 · NUMA-УЗЕЛ 0</text>
+
+<rect x="504" y="64" width="424" height="288" rx="6" fill="#2d3142" fill-opacity="0.03" stroke="#2d3142" stroke-opacity="0.22" stroke-width="0.8"/>
+<rect x="516" y="58" width="143" height="12" rx="2" fill="#f5f5f5"/>
+<text x="524" y="67" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.14em">СОКЕТ 1 · NUMA-УЗЕЛ 1</text>
+
+<path d="M264,144 H216" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-03-cpu-1-arrow)"/>
+<path d="M352,184 V248" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-03-cpu-1-arrow)"/>
+<path d="M696,144 H744" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-03-cpu-1-arrow)"/>
+<path d="M608,184 V248" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#d-03-cpu-1-arrow)"/>
+<path d="M440,144 H520" fill="none" stroke="#eb6c36" stroke-width="1.4" marker-start="url(#d-03-cpu-1-arrow-accent)" marker-end="url(#d-03-cpu-1-arrow-accent)"/>
+<rect x="466" y="120" width="28" height="12" rx="2" fill="#f5f5f5"/>
+<text x="480" y="129" fill="#eb6c36" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UPI</text>
+<rect x="48" y="104" width="168" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="48" y="104" width="168" height="80" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="56" y="112" width="22" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="67.0" y="121" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MEM</text>
+<text x="132.0" y="150" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Память узла 0</text>
+<text x="132.0" y="166" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя для CPU 0</text>
+
+<rect x="264" y="104" width="176" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="264" y="104" width="176" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="272" y="112" width="22" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="283.0" y="121" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CPU</text>
+<text x="352.0" y="150" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Процессор 0</text>
+<text x="352.0" y="166" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ядра + ускоритель QAT</text>
+
+<rect x="264" y="248" width="176" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="264" y="248" width="176" height="80" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="272" y="256" width="22" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="283.0" y="265" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">I/O</text>
+<text x="352.0" y="294" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карты и накопители</text>
+<text x="352.0" y="310" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">подключены к CPU 0</text>
+
+<rect x="520" y="104" width="176" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="520" y="104" width="176" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="528" y="112" width="22" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="539.0" y="121" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CPU</text>
+<text x="608.0" y="150" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Процессор 1</text>
+<text x="608.0" y="166" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">ядра + ускоритель QAT</text>
+
+<rect x="744" y="104" width="168" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="744" y="104" width="168" height="80" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="752" y="112" width="22" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="763.0" y="121" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MEM</text>
+<text x="828.0" y="150" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Память узла 1</text>
+<text x="828.0" y="166" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">своя для CPU 1</text>
+
+<rect x="520" y="248" width="176" height="80" rx="6" fill="#f5f5f5"/>
+<rect x="520" y="248" width="176" height="80" rx="6" fill="#2d3142" fill-opacity="0.05" stroke="#4f5d75" stroke-width="1"/>
+<rect x="528" y="256" width="22" height="12" rx="2" fill="none" stroke="#2d3142" stroke-opacity="0.40" stroke-width="0.8"/>
+<text x="539.0" y="265" fill="#2d3142" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">I/O</text>
+<text x="608.0" y="294" fill="#2d3142" font-size="13" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Карты и накопители</text>
+<text x="608.0" y="310" fill="#4f5d75" font-size="10.5" font-family="'Geist Mono', monospace" text-anchor="middle">подключены к CPU 1</text>
+
+<text x="480" y="396" fill="#4f5d75" font-size="16" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif" text-anchor="middle">К своей памяти и своим устройствам — напрямую; к соседним — через UPI, и это дольше</text>
+</svg>
+<!-- /DIAGRAM:03-cpu-1 -->
+          </div>
+          <figcaption>Общая схема двухсокетной платы с Xeon 5-го поколения: у каждого процессора своя память и свои устройства, а между сокетами — канал UPI.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="30,56,428,298"><strong>Сокет 0 · NUMA-узел 0.</strong> Узел объединяет процессор, его память и устройства ввода-вывода; по документации ядра Linux доступ внутри своего узла быстрее и даёт большую пропускную способность, чем доступ к удалённому. В двухсокетной плате узлов обычно два, по одному на сокет.</li>
+            <li data-box="502,56,428,298"><strong>Сокет 1 · NUMA-узел 1.</strong> Второй сокет добавляет ядер, но вместе с ними появляется неравенство в доступе к памяти. В каждом контроллере TATLIN.AFA два процессора на двухсокетной плате, всего четыре на систему.</li>
+            <li data-box="46,102,172,84"><strong>Память узла 0.</strong> Рабочая память, подключённая прямо к процессору 0: в ней он держит данные, пока с ними работает. Поэтому слоты памяти на плате стоят вплотную к сокету.</li>
+            <li data-box="262,102,180,84"><strong>Процессор 0.</strong> Intel Xeon 5-го поколения в сокете FCLGA4677. Его ядра ведут независимые потоки работы, и для СХД их число обычно важнее частоты: каждое дополнительное ядро прямо добавляет операций в секунду.</li>
+            <li data-box="262,246,180,84"><strong>Карты и накопители узла 0.</strong> Сетевые карты и накопители, подключённые к процессору 0 по внутреннему интерфейсу. Запрос, пришедший на такую карту, быстрее всего обработать ядром процессора 0 с данными в памяти узла 0.</li>
+            <li data-box="518,102,180,84"><strong>Процессор 1.</strong> Такой же Xeon 5-го поколения со встроенным ускорителем Intel QAT, который берёт на себя сжатие и шифрование. В TATLIN.AFA ускоритель вместе с ядрами выполняет компрессию LZ4, и каждое ядро, освобождённое от сжатия, обслуживает операции ввода-вывода.</li>
+            <li data-box="742,102,172,84"><strong>Память узла 1.</strong> Своя память процессора 1. Если ядру процессора 0 нужны данные отсюда, запрос идёт через UPI и через соседний процессор: это работает, но дольше, чем обращение к своей памяти.</li>
+            <li data-box="518,246,180,84"><strong>Карты и накопители узла 1.</strong> Устройства процессора 1. Если запрос пришёл на карту процессора 0, а данные легли в память процессора 1, операция несколько раз пересекает UPI и каждый раз теряет время; программа контроллера держит работу над запросом там, где его карта, память и накопители.</li>
+            <li data-box="442,116,76,34"><strong>UPI.</strong> Ultra Path Interconnect — прямое соединение процессор–процессор, по которому сокеты обмениваются данными. У Xeon 5-го поколения до четырёх таких каналов со скоростью до 20 GT/s, то есть 20 миллиардов передач в секунду.</li>
+          </ul>
+        </figure>
+
+        <p>Для СХД это практический вопрос. Если запрос пришёл на сетевую карту, подключённую к процессору 0, данные легли в память процессора 1, а обрабатывает их ядро процессора 1, то операция несколько раз пересекает UPI и каждый раз теряет время. Отсюда задача для программы контроллера: держать работу над запросом там, где находятся его сетевая карта, память и накопители. Насколько хорошо программа это делает, видно по задержке и IOPS.</p>
+
+        <h2>Ускорители: работа, которую можно снять с ядер</h2>
+        <p>Некоторые вычисления повторяются миллионы раз в секунду и устроены одинаково. Выполнять их на ядрах дорого: ядро, занятое сжатием, не обслуживает новые запросы. Для таких задач в процессор встраивают <strong>аппаратный ускоритель</strong> — специализированный блок, который выполняет одну конкретную операцию (сжатие, шифрование) быстрее и экономнее ядер общего назначения и освобождает их для остальной работы.</p>
+        <p>В процессорах Intel Xeon 5-го поколения таким блоком служит Intel QuickAssist Technology (QAT). По описанию Intel, QAT берёт на себя сжатие и распаковку данных, шифрование и расшифровку, и благодаря этому у ядер остаётся больше тактов на другие задачи. QAT встроен в Xeon 4-го и 5-го поколений, но не во все модели: в материалах Intel сказано, что набор ускорителей зависит от модели процессора.</p>
+        <p>В TATLIN.AFA ускоритель нужен для компрессии, то есть сжатия данных, чтобы они занимали меньше места на накопителях. Даташит говорит о «процессорах со встроенными аппаратными ускорителями для работы с компрессией» и о том, что благодаря им компрессия «имеет незначительное влияние на производительность». В презентации уточнено, как это устроено: обработка гибридная, часть работы выполняет ускоритель QAT, часть — обычные ядра процессора, а алгоритм сжатия — LZ4. Поэтому цена компрессии для пользователя определяется не только алгоритмом, но и тем, сколько этой работы удаётся снять с ядер: каждое ядро, освобождённое от сжатия, обслуживает операции ввода-вывода.</p>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>В презентации YADRO эта строка звучит как «гибридная обработка на QAT-ядрах и CPU». Здесь «QAT-ядра» — вычислительные блоки самого ускорителя, а не ядра процессора в смысле этой главы. Если на встрече говорят «ядра», стоит уточнить, какие имеются в виду.</p>
+        </div>
+
+        <h2>Процессоры в карточке инсталляции</h2>
+        <p>В <a href="02-afa-tour.html">главе 2</a> в карточку банка вошёл состав коробки: шасси 2U, два контроллера, 24 отсека, блоки питания, батареи и слоты. Теперь в карточке появились строки о процессорах:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Процессоры</td><td>2 × Intel Xeon 5-го поколения на контроллер, 4 на систему; в каждом контроллере двухсокетная плата</td><td>Много ядер обрабатывают мелкие записи базы процессинга параллельно, от этого зависят IOPS системы</td></tr>
+              <tr><td>Аппаратные ускорители</td><td>Встроены в процессоры (Intel QAT), используются для компрессии LZ4 вместе с ядрами</td><td>Сжатие данных экономит место на накопителях и по заявлению YADRO мало влияет на производительность</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Контроллер СХД — это прежде всего вычислитель: каждая операция ввода-вывода проходит через программу, и сколько операций в секунду он обработает, зависит от числа ядер и скорости каждого из них. Ядра живут в процессоре, процессор стоит в сокете на системной плате, а двухсокетная плата удваивает число ядер ценой NUMA: у каждого процессора своя память и свои устройства, и обращение к чужим через UPI обходится дороже. Тяжёлую однотипную работу вроде сжатия выгодно отдавать встроенному ускорителю, чтобы ядра оставались для запросов.</p>
+        <p>Строку даташита «4 процессора Intel Xeon 5 поколения … со встроенными аппаратными ускорителями» теперь можно читать как схему: по два процессора на каждый из двух контроллеров, у каждого процессора своя память и свои устройства, и QAT вместе с ядрами выполняет компрессию LZ4.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Процессор работает с данными только тогда, когда они лежат в памяти рядом с ним, и в этой главе память появлялась лишь как «своя» и «чужая» для сокета. Осталось непонятным, что это за память, почему в TATLIN.AFA её терабайт и как она ускоряет запись и чтение. Этим занимается <a href="04-memory-cache.html">глава 4</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1 (4 процессора Intel Xeon 5 поколения, ускорители и влияние компрессии на производительность), с. 2 (строки «Процессоры» и «Аппаратные ускорители»).</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 18 («до 2х процессоров на каждый контроллер»), слайд 22 (процессоры с ускорителями для компрессии), слайд 37 (гибридная обработка на QAT и CPU, алгоритм LZ4).</li>
+          <li><a href="https://www.intel.com/content/dam/www/central-libraries/us/en/documents/2023-11/5th-gen-xeon-processors-product-brief.pdf">Intel: 5th Gen Intel Xeon Processors, Product Brief</a> — до 64 ядер, один или два сокета, UPI 2.0 до 20 GT/s, QAT и оговорка о наличии ускорителей в зависимости от модели.</li>
+          <li><a href="https://www.intel.com/content/www/us/en/products/sku/237250/intel-xeon-platinum-8580-processor-300m-cache-2-00-ghz/specifications.html">Intel ARK: Xeon Platinum 8580</a> — пример модели: кодовое имя Emerald Rapids, 60 ядер, 2,0/4,0 ГГц, сокет FCLGA4677.</li>
+          <li><a href="https://www.intel.com/content/www/us/en/products/docs/accelerator-engines/what-is-intel-qat.html">Intel: What Is Intel QAT?</a> — что делает QuickAssist и в каких поколениях Xeon он встроен.</li>
+          <li><a href="https://www.intel.com/content/www/us/en/gaming/resources/cpu-clock-speed.html">Intel: What Is Clock Speed?</a> — определение частоты в гигагерцах.</li>
+          <li><a href="https://docs.kernel.org/mm/numa.html">Linux kernel: What is NUMA?</a> — узлы, локальная и удалённая память, почему удалённый доступ медленнее.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

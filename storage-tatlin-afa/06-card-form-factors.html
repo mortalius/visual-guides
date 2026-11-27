@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 6. Карты расширения и их формфакторы — Как устроена СХД</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="06-card-form-factors">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 6 · ~15 мин</p>
+          <h1>Карты расширения и их формфакторы</h1>
+          <p class="meta">Предыдущая: <a href="05-pcie.html">глава 5</a> · Следующая: <a href="07-network-cards.html">глава 7</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>отличить на фотографии полновысотную PCIe-карту от низкопрофильной и обе — от карты OCP NIC 3.0;</li>
+              <li>объяснить, почему одна и та же карта продаётся с двумя планками и что значат пометки FH, LP, FHHL и HHHL;</li>
+              <li>объяснить, зачем в сервере райзер и почему карте OCP NIC 3.0 он не нужен;</li>
+              <li>прочитать строку «5 слотов PCIe Gen5 x16» для TATLIN.AFA и показать на тыльной стороне, что слоты бывают разного размера.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>Предыдущая глава закончилась записью «5 слотов PCIe Gen 5 x16» и расчётом, сколько гигабайт в секунду проходит через каждый слот. Но на тыльной стороне TATLIN.AFA эти пять слотов выглядят по-разному: SLOT 0–2 стоят отдельным верхним рядом (SLOT 0 и SLOT 1 широкие, SLOT 2 уже), а SLOT 3 и SLOT 4 — небольшие панели по обе стороны от центральной панели. Поколение и ширина подключения одинаковые, а размер разный, и это не ошибка рендера.</p>
+        <p>Причина в том, что PCIe описывает, как карта обменивается данными с процессором, но не задаёт единственно возможную форму самой карты. Форм существует несколько, у каждой свой разъём, свои размеры и свой способ крепления в корпусе. На созвонах это звучит как «низкопрофильная карта», «OCP-шка», «нужен другой райзер», а при заказе запасных частей — как пометки FH, LP, SFF в названии артикула. Каждую из этих форм можно узнать на фото по нескольким признакам, и у каждой есть причина, по которой производитель ставит её в корпус.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Контроллер хранения — отдельный компьютер внутри шасси TATLIN.AFA; контроллеров два, они стоят друг над другом, и у каждого на тыльной стороне пять слотов SLOT 0–4 и центральная панель (<a href="02-afa-tour.html">глава 2</a>). PCIe — шина, по которой процессор обменивается данными с устройствами; её линии (lanes) объединяют в подключения шириной x4, x8 или x16, и чем шире подключение, тем длиннее ряд контактов на краю платы (<a href="05-pcie.html">глава 5</a>).</p>
+        </div>
+
+        <h2>Карта, слот и формфактор</h2>
+        <p>Процессор и память стоят на системной плате, и их набор от заказчика к заказчику меняется мало, а подключение к сети у каждого своё: одному банку нужны одни разъёмы, другому — другие, и через год их могут захотеть поменять. Поэтому такие функции выносят на съёмные платы. <strong>Карта расширения</strong> — это отдельная печатная плата со своими микросхемами и внешними разъёмами, которая вставляется в контроллер или сервер и добавляет ему возможность, которой нет на системной плате. Адаптеры ввода-вывода из <a href="05-pcie.html">главы 5</a> — это и есть карты расширения с сетевыми разъёмами.</p>
+        <p>Карта подключается к процессору через <strong>слот PCIe</strong> — разъём на системной плате (или на промежуточной плате), в который вставляется край карты с контактами и через который карта получает линии PCIe и питание. В <a href="02-afa-tour.html">главе 2</a> слотом называлось гнездо на тыльной стороне контроллера; теперь видно, что за этим гнездом стоит разъём, к которому подведены линии PCIe от процессора.</p>
+        <p>Чтобы карта одного производителя встала в сервер другого, мало договориться о сигналах на контактах. Нужно ещё договориться о размерах платы, форме и положении разъёма, о металлической панели, которой карта выходит наружу корпуса, и о том, чем она крепится. Весь этот набор договорённостей называют <strong>формфактором</strong>: стандартизованные размеры, форма и способ крепления устройства, благодаря которым оно физически совместимо с местом установки. Электрически две карты могут быть одинаковыми (обе PCIe Gen5 x16), а формфактор у них разный, и тогда одна из них в слот другой не встанет.</p>
+        <p>Для карт с внешними разъёмами в серверах и СХД сегодня распространены два семейства формфакторов. Первое — классические карты PCIe, размеры которых задаёт спецификация PCI Express Card Electromechanical (CEM) консорциума PCI-SIG. Второе — карты OCP NIC 3.0 от сообщества Open Compute Project. Ниже они разобраны по очереди.</p>
+
+        <h2>Какой высоты бывает карта PCIe</h2>
+        <h3>Высота и длина</h3>
+        <p>Классическая карта PCIe стоит в слоте перпендикулярно системной плате. Поэтому главные её размеры — высота (насколько карта поднимается над платой) и длина (насколько уходит в глубину корпуса). Для высоты спецификация CEM задаёт два значения, и для длины в документации карт чаще всего встречаются тоже два.</p>
+        <p><strong>Полновысотная карта</strong> (full height) — карта PCIe высотой до 111,15 мм, рассчитанная на корпус высотой от 3U. <strong>Низкопрофильная карта</strong> (low profile, она же half height) — карта высотой до 68,90 мм, которая помещается вертикально в корпус высотой 2U. По длине различают полную (full length, 312 мм) и половинную (half length, 167,65 мм). Из сочетания высоты и длины получаются обозначения, которые стоят в описаниях почти любой серверной карты: <strong>FHHL</strong> (full height, half length) и <strong>HHHL</strong> (half height, half length). Например, сетевая карта NVIDIA ConnectX-7 выпускается в обоих вариантах.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Обозначение</th><th>Высота</th><th>Длина</th><th>Куда помещается вертикально</th></tr></thead>
+            <tbody>
+              <tr><td>FHHL — полновысотная, половинной длины</td><td>до 111,15 мм</td><td>до 167,65 мм</td><td>корпус от 3U</td></tr>
+              <tr><td>HHHL — низкопрофильная, половинной длины</td><td>до 68,90 мм</td><td>до 167,65 мм</td><td>корпус от 2U</td></tr>
+              <tr><td>Полная длина (full length)</td><td>любая из двух</td><td>до 312 мм</td><td>нужен глубокий корпус</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Планка решает, в какой слот встанет карта</h3>
+        <p>На одном конце карты привинчена металлическая <strong>планка</strong> (bracket) — пластина, которая закрывает прорезь в задней стенке корпуса, держит карту винтом или защёлкой и несёт отверстия под внешние разъёмы. Планка бывает высокой и короткой, и именно она определяет, в какой слот карту можно поставить: высокая планка не поместится в прорезь низкопрофильного слота, а короткая оставит щель в прорези полновысотного.</p>
+        <p>Низкопрофильная плата при этом подходит в оба слота, если сменить планку. Поэтому многие низкопрофильные карты продаются с двумя планками. NVIDIA поставляет ConnectX-7 с установленной высокой планкой и короткой планкой в коробке, а у других производителей вариант с каждой планкой получает свой артикул.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/8/85/Adaptec_71685.jpg/1280px-Adaptec_71685.jpg" alt="Зелёная карта Adaptec 71685 с радиатором и высокой перфорированной металлической планкой; плата по высоте доходит почти до верха планки" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Полновысотная карта (FHHL): Adaptec 71685, контроллер для подключения накопителей. Плата поднимается почти до верхнего края высокой планки, поэтому короткую планку на неё не поставить.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Adaptec_71685.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/9/92/QLogic_QLE2562_8Gb_FC_HBA.jpg/1280px-QLogic_QLE2562_8Gb_FC_HBA.jpg" alt="Зелёная карта QLogic QLE2562 с двумя сетевыми разъёмами на высокой металлической планке; планка заметно выше платы" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Низкопрофильная карта с высокой планкой: QLogic QLE2562. Сравните с соседним фото: планка такая же высокая, но плата заканчивается намного ниже её верхнего края. Это вариант FH из каталога Dell.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:QLogic_QLE2562_8Gb_FC_HBA.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://upload.wikimedia.org/wikipedia/commons/3/3b/Supermicro_AOC-SGP-I2_Gigabit_Ethernet_NIC%2C_PCI-Express_x4_card.jpg" alt="Небольшая зелёная карта Supermicro AOC-SGP-I2 с двумя разъёмами RJ45 на короткой металлической планке" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>Низкопрофильная карта с короткой планкой: Supermicro AOC-SGP-I2 с двумя разъёмами RJ45. Планка лишь немного выше платы; такая карта встаёт вертикально в корпус 2U.
+              <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Supermicro_AOC-SGP-I2_Gigabit_Ethernet_NIC,_PCI-Express_x4_card.jpg">Wikimedia Commons</a>, автор Dmitry Nosachev, CC BY-SA 4.0</span></figcaption>
+          </figure>
+        </div>
+
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Пометку FH в артикуле читают как «полновысотная карта». В каталоге Dell для карт QLogic она означает «низкопрофильная карта с установленной полновысотной планкой», а LP — ту же карту с низкопрофильной планкой. Сама плата в обоих артикулах одна. Когда для запасной части важно, поместится ли карта в конкретный слот, сверяйте две вещи по отдельности: высоту платы (FHHL или HHHL в спецификации карты) и высоту установленной планки.</p>
+        </div>
+
+        <h2>Райзер, или как уложить карту в низкий корпус</h2>
+        <p>Шасси TATLIN.AFA высотой 2U имеет наружную высоту 88 мм, и в нём друг над другом стоят два контроллера, так что на каждый приходится меньше 44 мм. Стоя в такой модуль не помещается ни полновысотная карта (111,15 мм), ни низкопрофильная (68,90 мм).</p>
+        <p>Уложить карту плашмя можно двумя способами: поставить её на промежуточную плату или взять карту, которая изначально рассчитана лежать плашмя. Первый способ — <strong>райзер</strong> (riser) — промежуточная плата, которая вставляется в слот на системной плате и выводит слот PCIe под прямым углом или со смещением, так что карта ложится параллельно системной плате. После такого поворота карта занимает по высоте корпуса столько, сколько её толщина вместе с разъёмами, а не 68 или 111 мм.</p>
+
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:06-card-form-factors-1 -->
+<svg viewBox="0 0 960 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="06-card-form-factors-1-title 06-card-form-factors-1-desc" id="d-06-card-form-factors-1-root">
+<title id="06-card-form-factors-1-title">Карта стоя, на райзере и OCP NIC 3.0 в разрезе</title>
+<desc id="06-card-form-factors-1-desc">В шасси 2U высотой 88 мм с двумя контроллерами ниже 44 мм ни низкопрофильная карта 68,90 мм, ни полновысотная 111,15 мм не встают стоя; карту кладут плашмя на райзер или используют карту OCP NIC 3.0, которая вдвигается в разъём в плоскости платы.</desc>
+<defs>
+      <style>
+      #d-06-card-form-factors-1-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-06-card-form-factors-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-06-card-form-factors-1-root .diagram-container { overflow-x: visible; }</style><marker id="d-06-card-form-factors-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="300" height="360" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">КАРТА СТОЯ · ВЫСОТА В МАСШТАБЕ</text>
+<rect x="336" y="40" width="292" height="360" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="348" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">СПОСОБ 1 · РАЙЗЕР</text>
+<rect x="644" y="40" width="296" height="360" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="656" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">СПОСОБ 2 · OCP NIC 3.0</text>
+<rect x="40" y="184" width="260" height="176" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<line x1="40" y1="272" x2="300" y2="272" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="48" y="202" text-anchor="start" font-family="Geist, sans-serif" font-size="13" font-weight="600" fill="#2d3142">Шасси 2U · 88 мм</text>
+<text x="48" y="290" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">&lt; 44 мм</text>
+<rect x="40" y="352" width="260" height="8" fill="#bfc0c0"/>
+<rect x="150" y="214" width="12" height="138" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="144" y="230" text-anchor="end" font-family="Geist Mono, monospace" font-size="11.5" fill="#2d3142">LP · 68,90 мм</text>
+<rect x="250" y="130" width="12" height="222" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="244" y="146" text-anchor="end" font-family="Geist Mono, monospace" font-size="11.5" fill="#2d3142">FH · 111,15 мм</text>
+<text x="32" y="384" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">в контроллер ни одна не встаёт стоя</text>
+<text x="352" y="264" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">контроллер · &lt; 44 мм</text>
+<rect x="352" y="272" width="260" height="88" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="352" y="352" width="260" height="8" fill="#bfc0c0"/>
+<rect x="380" y="296" width="12" height="56" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="398" y="304" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">райзер</text>
+<rect x="392" y="312" width="200" height="20" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="492" y="326" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#2d3142">карта PCIe</text>
+<text x="348" y="384" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">слот повёрнут, карта лежит над платой</text>
+<text x="660" y="264" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">контроллер · &lt; 44 мм</text>
+<rect x="660" y="272" width="264" height="88" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="660" y="352" width="264" height="8" fill="#bfc0c0"/>
+<rect x="676" y="328" width="190" height="20" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="768" y="342" text-anchor="middle" font-family="Geist, sans-serif" font-size="12" font-weight="600" fill="#2d3142">карта OCP</text>
+<rect x="860" y="328" width="28" height="24" rx="3" fill="#ececec" stroke="#2d3142" stroke-width="1"/>
+<text x="874" y="320" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">разъём</text>
+<text x="656" y="384" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">вдвигается снаружи краем в разъём</text>
+<text x="20" y="424" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Схема условная: высота карт и шасси в масштабе, длина — нет; где в TATLIN.AFA райзер, а где OCP NIC 3.0, не показано.</text>
+</svg>
+<!-- /DIAGRAM:06-card-form-factors-1 -->
+          </div>
+          <figcaption>Схема в разрезе, вид сбоку: высоты карт и шасси в масштабе, длины условные. Слева карты стоя не помещаются в контроллер; в середине карта PCIe лежит на райзере; справа карта OCP NIC 3.0 вдвигается краем с контактами в разъём на системной плате. Какой из способов применён в каждом слоте TATLIN.AFA, схема не показывает.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="20,40,300,360"><strong>Карта стоя.</strong> Классическая карта PCIe стоит в слоте перпендикулярно системной плате, поэтому главный её размер — высота. Обе высоты, которые задаёт спецификация CEM, нарисованы в масштабе рядом с шасси.</li>
+            <li data-box="336,40,292,360"><strong>Способ 1: райзер.</strong> Карта ложится параллельно системной плате и занимает по высоте столько, сколько её толщина вместе с разъёмами, а не 68 или 111 мм. Райзер — ещё одна деталь, которую разрабатывают под конкретный корпус.</li>
+            <li data-box="644,40,296,360"><strong>Способ 2: OCP NIC 3.0.</strong> Открытый формфактор сообщества Open Compute Project, в котором карта лежит плашмя с самого начала. Её вставляют по направляющим и вынимают с тыльной или лицевой стороны корпуса.</li>
+            <li data-box="38,182,264,180"><strong>Шасси 2U.</strong> Наружная высота шасси TATLIN.AFA — 88 мм, и в нём друг над другом стоят два контроллера. Низкопрофильная карта рассчитана как раз на корпус 2U, но здесь эту высоту делят два устройства.</li>
+            <li data-box="38,270,264,92"><strong>Один контроллер.</strong> На каждый из двух контроллеров приходится меньше 44 мм высоты. Карта в нём может только лежать параллельно системной плате: на райзере или в формфакторе, рассчитанном на такое положение.</li>
+            <li data-box="144,210,24,146"><strong>Низкопрофильная карта (LP).</strong> Высота до 68,90 мм: стоя она помещается в корпус 2U, но не в контроллер ниже 44 мм. Такую плату часто продают с двумя планками, высокой и короткой, и она подходит в оба вида слотов.</li>
+            <li data-box="244,126,24,230"><strong>Полновысотная карта (FH).</strong> Высота до 111,15 мм, корпус нужен от 3U, и над шасси 2U карта поднимается заметно выше. В каталоге Dell пометка FH означает другое: низкопрофильную карту с установленной высокой планкой.</li>
+            <li data-box="350,270,264,92"><strong>Контроллер с райзером.</strong> Тот же контроллер ниже 44 мм, что и слева. Карта на райзере находится внутри его корпуса, поэтому для замены корпус нужно открыть.</li>
+            <li data-box="390,310,204,24"><strong>Карта PCIe плашмя.</strong> Обычная карта стандарта CEM, только повёрнутая: длинный край с контактами входит в повёрнутый слот райзера, а планка остаётся на коротком торце.</li>
+            <li data-box="374,290,24,64"><strong>Райзер.</strong> Промежуточная плата: вставляется в слот на системной плате и выводит слот PCIe под прямым углом или со смещением. Типичный райзер для корпуса 1U несёт один слот, для 2U — два или три.</li>
+            <li data-box="658,270,268,92"><strong>Контроллер с гнездом OCP.</strong> Карта входит в разъём на системной плате без промежуточной платы. Спецификация разрешает вынимать и вставлять карту при включённой системе, но поддержку этого оставляет производителю системной платы.</li>
+            <li data-box="674,324,186,28"><strong>Карта OCP NIC 3.0.</strong> Самый распространённый вариант SFF — плата 76 × 115 мм высотой 11,50 мм над платой, до 16 линий PCIe и до 80 Вт. В гнезде её держит панель с pull tab, ejector latch или internal lock.</li>
+            <li data-box="856,308,36,48"><strong>Разъём 4C+.</strong> Отдельный разъём, а не гребёнка стандарта CEM, поэтому карта OCP NIC 3.0 не встаёт в слот PCIe, а карта PCIe — в гнездо OCP. Карта DSFF занимает два таких разъёма и получает до 32 линий.</li>
+          </ul>
+        </figure>
+        <p>Отсюда вывод для контроллера высотой меньше 44 мм: карта в нём может только лежать параллельно системной плате, на райзере или в формфакторе, рассчитанном на такое положение.</p>
+
+        <figure class="photo">
+          <img src="https://upload.wikimedia.org/wikipedia/commons/b/b3/Supermicro-SYS-5019C-MR-PCIe-x16-Riser.jpg" alt="Внутренности сервера Supermicro: на системной плате вертикально стоит узкая плата-райзер, на ней горизонтально закреплён длинный чёрный слот PCIe x16" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>Райзер в сервере Supermicro: узкая плата стоит вертикально в разъёме системной платы, а длинный чёрный слот x16 на ней обращён вбок. Карта, вставленная в этот слот, ляжет параллельно системной плате.
+            <span class="credit">Источник: <a href="https://commons.wikimedia.org/wiki/File:Supermicro-SYS-5019C-MR-PCIe-x16-Riser.jpg">Wikimedia Commons</a>, автор Raleigh3421, CC BY-SA 4.0</span></figcaption>
+        </figure>
+
+        <p>У райзера есть своя цена. Это ещё одна деталь, которую нужно разработать под конкретный корпус, и на нём помещается ограниченное число слотов: типичный райзер для корпуса 1U несёт один слот, для 2U — два или три. Кроме того, карта на райзере находится внутри корпуса, и чтобы её заменить, корпус нужно открыть. Второй способ — формфактор, в котором карта лежит плашмя с самого начала.</p>
+
+        <h2>OCP NIC 3.0: карта, которую меняют снаружи</h2>
+        <h3>Открытый стандарт вместо модулей каждого производителя</h3>
+        <p>Раньше производители серверов делали собственные сетевые модули, несовместимые между собой; сообщество Open Compute Project (OCP), куда входят крупные владельцы центров обработки данных, заменило их открытым стандартом. <strong>OCP NIC 3.0</strong> — открытый формфактор карты расширения, рассчитанный прежде всего на карты для подключения к сети (NIC в названии — network interface card), с собственным разъёмом и с панелью, через которую карту вставляют в корпус и вынимают из него с тыльной или лицевой стороны. В презентациях производителей стандарт часто называют короче: OCP 3.0 или OCPv3.</p>
+        <p>Спецификация прямо перечисляет, ради чего всё затевалось: поддержка PCIe Gen5, до 32 линий на карту, больше места на плате, карты с большим тепловыделением, а также упрощение установки и извлечения карты с сокращением времени простоя. Последнее и есть главное отличие от карты на райзере. Карта OCP NIC 3.0 вставляется в корпус по направляющим, и её край с контактами входит в разъём на системной плате. Разъём бывает двух типов, но в обоих случаях карта лежит параллельно системной плате без всякого райзера.</p>
+        <p>Отсюда главный признак для узнавания на фото. У карты PCIe золотые контакты идут по длинному нижнему краю, а планка стоит на коротком торце. У карты OCP NIC 3.0 разъём находится на коротком краю напротив лицевой панели: карту вдвигают контактами вперёд. Разъём у неё и устроен иначе, чем у карт PCIe: не гребёнка стандарта CEM, а отдельный разъём, который спецификация называет 4C+. Поэтому карта OCP NIC 3.0 не вставляется в слот PCIe, а карта PCIe — в гнездо OCP, даже если обе работают на PCIe Gen5 x16.</p>
+
+        <p>Как это выглядит вживую — на двух фото ниже одна и та же сетевая карта NVIDIA ConnectX-6 Lx в двух формфакторах.</p>
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="https://lenovopress.lenovo.com/assets/images/LP1364/ConnectX-6%20Lx%202-port%20OCP%20adapter.jpg" alt="Карта OCP NIC 3.0 SFF ConnectX-6 Lx сверху: слева узкая металлическая панель с двумя сетевыми гнёздами, вверху панели чёрное ушко, внизу чёрный винт с накатанной головкой; золотые контакты на правом коротком краю платы" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: карта OCP NIC 3.0 SFF лежит плашмя. Слева — узкая лицевая панель с двумя сетевыми гнёздами, сверху на ней чёрное ушко, снизу чёрный винт с накатанной головкой (вариант pull tab). Золотые контакты — на коротком правом краю, напротив панели: этим краем карту вдвигают в гнездо. Планки нет вовсе. Радиатор с микросхемы для съёмки снят.
+              <span class="credit">Источник: <a href="https://lenovopress.lenovo.com/lp1364-thinksystem-mellanox-connectx-6-lx-25gbe-sfp28-ethernet-adapters">Lenovo Press, ThinkSystem Mellanox ConnectX-6 Lx 10/25GbE SFP28 Ethernet Adapters</a>, рис. 1, материалы производителя</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="https://lenovopress.lenovo.com/assets/images/LP1364/ConnectX-6%20Lx%202-port%20PCIe%20adapter.jpg" alt="Та же карта ConnectX-6 Lx в формфакторе PCIe: слева высокая металлическая планка с двумя сетевыми гнёздами, золотые контакты по длинному нижнему краю платы" loading="lazy" referrerpolicy="no-referrer">
+            <figcaption>На что смотреть: та же микросхема, те же два гнезда, но это классическая карта PCIe. Контакты идут по длинному нижнему краю, а на коротком торце слева привинчена планка. Плата низкопрофильная (69 мм), а планка стоит высокая; короткая планка входит в комплект.
+              <span class="credit">Источник: <a href="https://lenovopress.lenovo.com/lp1364-thinksystem-mellanox-connectx-6-lx-25gbe-sfp28-ethernet-adapters">Lenovo Press, ThinkSystem Mellanox ConnectX-6 Lx 10/25GbE SFP28 Ethernet Adapters</a>, рис. 2, материалы производителя</span></figcaption>
+          </figure>
+        </div>
+
+
+        <h3>SFF, TSFF и DSFF</h3>
+        <p>Спецификация OCP NIC 3.0 определяет три ширины карты и две высоты. Глубина у всех одна — 115 мм.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Вариант</th><th>Ширина × глубина</th><th>Высота над платой</th><th>Линий PCIe</th><th>Мощность</th><th>Разъёмов на плате</th></tr></thead>
+            <tbody>
+              <tr><td>SFF — Small Form Factor</td><td>76 × 115 мм</td><td>11,50 мм</td><td>до 16</td><td>до 80 Вт</td><td>1 (4C+)</td></tr>
+              <tr><td>TSFF — Tall SFF</td><td>76 × 115 мм</td><td>14,20 мм</td><td>до 16</td><td>до 80 Вт</td><td>1 (4C+)</td></tr>
+              <tr><td>DSFF — Dual SFF</td><td>157,55 × 115 мм</td><td>11,50 мм (TDSFF — 14,20 мм)</td><td>до 32</td><td>до 160 Вт</td><td>2 (4C+ и 4C+)</td></tr>
+              
+            </tbody>
+          </table>
+        </div>
+
+        <p>Самый распространённый вариант — SFF: на его лицевой панели по спецификации помещаются до четырёх разъёмов RJ45 или от двух до четырёх сетевых разъёмов другого типа. TSFF — та же плата, но с более высокой панелью: лишние 2,7 мм уходят под более высокие разъёмы и радиаторы, то есть под более горячие карты. DSFF рассчитан на карты с дополнительными микросхемами и памятью и занимает место двух соседних слотов SFF: если вынуть направляющую между ними, в получившийся проём входит одна карта DSFF.</p>
+
+        <div class="callout note">
+          <p class="callout-title">💡 Нюанс</p>
+          <p>Сокращение SFF в СХД встречается в разных значениях. В OCP NIC 3.0 это карта размером 76 × 115 мм. В даташите TATLIN.AFA строка «24 SFF (2.5”)» описывает отсеки для накопителей размером 2,5 дюйма. Если в разговоре звучит «SFF», полезно уточнить, о картах речь или об отсеках.</p>
+        </div>
+
+        <h3>Как карта держится в гнезде</h3>
+        <p>Раз карту вставляют снаружи, её нужно чем-то зафиксировать, иначе при выдёргивании кабеля она выедет вместе с ним. Спецификация предусматривает для SFF три варианта панели, которые ставятся на одну и ту же плату на заводе. С <strong>pull tab</strong> карта держится винтом с накатанной головкой (thumbscrew), который откручивается пальцами, а вынимают её за ушко-ручку. С <strong>ejector latch</strong> на панели есть рычаг: карту вставляют с открытым рычагом, а закрытый рычаг запирает её в гнезде. С <strong>internal lock</strong> снаружи нет ни винта, ни рычага: карту держит защёлка внутри корпуса, которую делает производитель сервера.</p>
+
+        <div class="photo-row">
+          <figure class="photo">
+            <img src="images/06-card-form-factors-1.png" alt="Чертёж карты OCP NIC 3.0 SFF и отдельно её панели: слева на панели оранжевый винт с накатанной головкой, справа чёрное ушко-ручка" loading="lazy">
+            <figcaption>Pull tab: оранжевый винт слева на панели фиксирует карту, за чёрное ушко справа её вытягивают.
+              <span class="credit">Источник: <a href="https://networking-docs.nvidia.com/connectx6dxocp3hw/hardware-installation">NVIDIA ConnectX-6 Dx for OCP Spec 3.0 User Manual</a>, раздел OCP 3.0 Bracket Replacement Instructions, материалы производителя</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="images/06-card-form-factors-2.png" alt="Чертёж карты OCP NIC 3.0 SFF и отдельно её панели с длинным рычагом вдоль всей панели" loading="lazy">
+            <figcaption>Ejector latch: вдоль панели идёт рычаг; закрытый, он запирает карту в гнезде.
+              <span class="credit">Источник: <a href="https://networking-docs.nvidia.com/connectx6dxocp3hw/hardware-installation">NVIDIA ConnectX-6 Dx for OCP Spec 3.0 User Manual</a>, материалы производителя</span></figcaption>
+          </figure>
+          <figure class="photo">
+            <img src="images/06-card-form-factors-3.png" alt="Чертёж карты OCP NIC 3.0 SFF и отдельно её гладкой панели без винта и рычага" loading="lazy">
+            <figcaption>Internal lock: панель гладкая, без винта и рычага, карту держит защёлка внутри корпуса.
+              <span class="credit">Источник: <a href="https://networking-docs.nvidia.com/connectx6dxocp3hw/hardware-installation">NVIDIA ConnectX-6 Dx for OCP Spec 3.0 User Manual</a>, материалы производителя</span></figcaption>
+          </figure>
+        </div>
+
+        <figure class="photo">
+          <img src="https://lenovopress.lenovo.com/assets/images/LP1433/Intel%20E810-XXVDA2%20SFP28%20OCP.jpg" alt="Карта OCP NIC 3.0 Intel E810-DA2 под углом: на лицевой панели сверху чёрное ушко, снизу чёрный винт с накатанной головкой; на плате большой чёрный ребристый радиатор, на дальнем коротком краю золотые контакты" loading="lazy" referrerpolicy="no-referrer">
+          <figcaption>На что смотреть: настоящая карта с панелью pull tab, как на первом чертеже. Внизу панели — чёрный винт с рифлёной головкой, его откручивают пальцами; вверху — чёрное ушко, за которое карту тянут наружу. Чёрный ребристый блок на плате — радиатор, а золотые контакты видны на дальнем коротком краю.
+            <span class="credit">Источник: <a href="https://lenovopress.lenovo.com/lp1433-thinksystem-intel-e810-da2-da4-10-25gbe-sfp28-ethernet-adapters">Lenovo Press, ThinkSystem Intel E810-DA2/DA4 10/25GbE SFP28 Ethernet Adapters</a>, материалы производителя</span></figcaption>
+        </figure>
+
+        <p>От варианта панели зависит, насколько просто обслуживать карту. У карты с pull tab и винт, и ушко находятся на наружной панели, и обзор ServeTheHome описывает её замену целиком снаружи корпуса. Для карты с internal lock корпус приходится открывать, чтобы освободить защёлку; зато такая панель занимает чуть меньше места. Сама спецификация разрешает вынимать и вставлять карту при включённой системе, но оставляет поддержку этого на усмотрение производителя системной платы, так что из одного факта «карта OCP NIC 3.0» ещё не следует, что её можно менять без выключения.</p>
+
+        <h2>Пять слотов TATLIN.AFA</h2>
+        <p>Теперь строку из презентации TATLIN.AFA можно прочитать целиком: «5 слотов для адаптеров I/O, PCIe Gen 5 x16» (слайд 22). Это пять гнёзд на каждом контроллере, в каждое подведено шестнадцать линий PCIe пятого поколения. Про форму карт говорит другой слайд, посвящённый платформе TATLIN.X, на которой построена TATLIN.AFA: среди её особенностей названы «OCPv3 и PCIe карты ввода-вывода» (слайд 18). Платформа, значит, использует оба семейства, разобранных в этой главе: карты OCP NIC 3.0 и классические карты PCIe.</p>
+
+        <figure class="photo">
+          <img src="images/afa-rear-ports.jpg" alt="Тыльная сторона TATLIN.AFA: слева два блока питания, справа два контроллера; у верхнего сверху отдельный ряд SLOT 0, SLOT 1, SLOT 2, ниже — SLOT 3 и SLOT 4 по бокам центральной панели" loading="lazy">
+          <figcaption>На что смотреть: у верхнего контроллера два ряда. В верхнем SLOT 0 и SLOT 1 — широкие панели с четырьмя разъёмами, SLOT 2 — более узкая, с двумя. В нижнем SLOT 3 и SLOT 4 — небольшие панели по обе стороны от центральной панели, по два разъёма, и разъёмы у них заметно крупнее. Нижний контроллер перевёрнут, и тот же порядок у него зеркальный.
+            <span class="credit">Источник: <a href="https://yadro.com/ru/tatlin/afa/">презентация YADRO TATLIN.AFA</a>, слайд 23</span></figcaption>
+        </figure>
+
+        <p>На рендере видно, что слоты двух рядов отличаются по размеру панелей. Соответствие слотов и формфакторов задаёт конкретная конфигурация; сверяйте его по документации на неё, а не по рендеру. Для заказа запасных карт важно другое: карта PCIe и карта OCP NIC 3.0 механически несовместимы, и запасная карта должна быть того же формфактора, что и слот, для которого она предназначена.</p>
+        <p>В карточке инсталляции банка строка о слотах появилась в <a href="02-afa-tour.html">главе 2</a> и получила поколение и ширину в <a href="05-pcie.html">главе 5</a>. Теперь к ней добавляется строка о формфакторах карт:</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Слоты для адаптеров ввода-вывода</td><td>5 на контроллер, PCIe Gen5 x16 (из <a href="05-pcie.html">главы 5</a>)</td><td>≈63 ГБ/с в каждую сторону на слот</td></tr>
+              <tr><td>Формфакторы карт</td><td>OCPv3 (OCP NIC 3.0) и PCIe; на тыльной стороне два ряда: широкие SLOT 0 и SLOT 1 и более узкий SLOT 2 сверху, небольшие SLOT 3 и SLOT 4 по бокам центральной панели снизу; какой слот какого формфактора, в материалах YADRO не указано</td><td>Запасные карты заказываются под формфактор конкретного слота: карта PCIe не встанет в гнездо OCP NIC 3.0, и наоборот</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Итоги главы</h2>
+        <p>Запись «PCIe Gen5 x16» описывает, как карта обменивается данными, а встанет ли она в слот, решает формфактор: размеры платы, разъём, планка или панель и способ крепления. В контроллер высотой меньше 44 мм карта стоя не помещается ни полновысотная, ни низкопрофильная, поэтому её кладут плашмя: на райзер внутри корпуса или в формфакторе OCP NIC 3.0, который изначально лежит параллельно системной плате и меняется снаружи.</p>
+        <p>На фото это различие читается по краю с контактами: у карты PCIe он длинный и нижний, а планка на коротком торце; у карты OCP NIC 3.0 SFF контакты на коротком краю напротив узкой лицевой панели, а сама плата шириной 76 мм. На тыльной стороне TATLIN.AFA видно, что пять одинаковых по PCIe слотов делятся на два ряда разного размера, а презентация подтверждает, что платформа использует и карты OCPv3, и карты PCIe. Когда на созвоне спрашивают, подойдёт ли запасная карта, первым делом нужно проверить формфактор, а уже потом поколение и ширину.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">Теперь понятно, как карта выглядит и куда она вставляется, но не то, что она делает. На панелях карт в слотах TATLIN.AFA стоят разъёмы разной формы и в разном количестве, и через одни подключаются серверы банка, а один слот зарезервирован под полки расширения, которые планируются. Какие бывают сетевые карты, чем различаются их разъёмы и по каким сетям идут данные, разбирает <a href="07-network-cards.html">следующая глава</a>.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://www.opencompute.org/documents/ocp-nic-3-0-r1v50-20240920a-tn-no-cb-pdf/">OCP NIC 3.0 Design Specification, Version 1.5.0</a> — §1.3 Overview: варианты SFF/TSFF/DSFF/LFF, отказ от LFF, цели стандарта (PCIe Gen5, до 32 линий, упрощение замены); §2.1, таблица 4: размеры, высота, число линий и мощность; §2.4: панели pull tab, ejector latch, internal lock; §3.1: разъёмы SFF-TA-1002, угловой и «седловой» варианты; §4.11: поддержка замены при включённом питании необязательна для платы.</li>
+          <li><a href="https://en.wikipedia.org/wiki/PCI_Express">PCI Express (Wikipedia)</a> — таблица размеров карт по спецификации CEM: высота 111,15 и 68,90 мм, длина 312 и 167,65 мм, что во что помещается.</li>
+          <li><a href="https://networking-docs.nvidia.com/connectx7hw/specifications">NVIDIA ConnectX-7 Adapter Cards User Manual, Specifications</a> — размеры HHHL 68,90 × 167,65 мм и FHHL 111,15 × 167,65 мм; в разделе <a href="https://networking-docs.nvidia.com/connectx7hw/Introduction">Introduction</a> — комплект с высокой и короткой планками.</li>
+          <li><a href="https://i.dell.com/sites/doccontent/shared-content/data-sheets/en/Documents/ESG-SalesSheet-QLogic-adapter-cross-reference-servers.pdf">Dell: QLogic adapter cross reference</a> — расшифровка FH и LP, артикулы QLE2562 в обоих вариантах.</li>
+          <li><a href="https://jarcomputers.com/images/custom/docs/1439630553.pdf">Adaptec Series 7 RAID Data Sheet</a> — формфактор Adaptec 71685: Half Length-Full Height, 4.198” × 6.6”.</li>
+          <li><a href="https://networking-docs.nvidia.com/connectx6dxocp3hw/hardware-installation">NVIDIA ConnectX-6 Dx for OCP Spec 3.0 User Manual, Hardware Installation</a> — три варианта панели, их замена и установка карты по направляющим.</li>
+          <li><a href="https://www.servethehome.com/ocp-nic-3-0-form-factors-quick-guide-intel-broadcom-nvidia-meta-inspur-dell-emc-hpe-lenovo-gigabyte-supermicro/">ServeTheHome: OCP NIC 3.0 Form Factors Quick Guide</a> — история от собственных модулей производителей к Mezz 2.0 и OCP NIC 3.0, как обслуживаются карты с pull tab и с internal lock.</li>
+          <li><a href="https://www.portwell.com.tw/products-categories/embedded-computing/accessories/riser-card/">Portwell: Riser Card</a> — определение райзера: выводит слот PCIe под прямым углом или со смещением, экономя высоту.</li>
+          <li><a href="https://en.wikipedia.org/wiki/Riser_card">Riser card (Wikipedia)</a> — сколько слотов обычно несёт райзер для корпусов 1U и 2U.</li>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — габариты шасси (высота 88 мм), отсеки «24 SFF (2.5”)».</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация YADRO TATLIN.AFA</a> — слайд 18: «OCPv3 и PCIe карты ввода-вывода» платформы TATLIN.X; слайд 22: 5 слотов PCIe Gen 5 x16; слайд 23: вид сзади с подписями слотов.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

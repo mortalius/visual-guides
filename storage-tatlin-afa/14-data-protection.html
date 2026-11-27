@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:,">
+  <title>Глава 14. Схемы защиты: RAID, erasure coding, T-RAID — Как устроена СХД: от железа до софта на примере TATLIN.AFA</title>
+  <link rel="stylesheet" href="assets/course.css">
+  <link rel="stylesheet" href="assets/theme.css">
+  <script>
+    /* Set the theme before first paint to avoid a flash. */
+    (function () { try { var t = localStorage.getItem('course-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', t); } catch (e) {} })();
+  </script>
+</head>
+<body data-lesson="14-data-protection">
+  <div class="topbar" id="topbar"></div>
+  <div class="app">
+    <aside class="sidebar" id="sidebar" aria-label="Оглавление курса"></aside>
+    <main class="content">
+      <article class="lesson">
+
+        <header>
+          <p class="eyebrow">Глава 14 · ~20 мин</p>
+          <h1>Схемы защиты: RAID, erasure coding, T-RAID</h1>
+          <p class="meta">Предыдущая: <a href="13-io-path.html">глава 13</a> · Следующая: <a href="15-pools-thin.html">глава 15</a></p>
+          <div class="goals">
+            <p class="goals-title">После главы читатель сможет</p>
+            <ul>
+              <li>объяснить, как зеркало и чётность позволяют восстановить данные отказавшего накопителя, и пересчитать недостающий блок по XOR на маленьком примере;</li>
+              <li>расшифровать запись «14+2» и посчитать, какая доля ёмкости уходит под данные в схеме N+M;</li>
+              <li>прочитать строки даташита TATLIN.AFA о схемах T-RAID и пример со слайда 36 презентации: 63,74, 76,8 и 80,31 ТБ;</li>
+              <li>объяснить, что такое ребилд, почему долгий ребилд опасен и чем распределённое резервное пространство лучше выделенного резервного накопителя.</li>
+            </ul>
+          </div>
+        </header>
+
+        <h2>Зачем эта глава</h2>
+        <p>В прошлой главе запись банка прошла весь путь внутри СХД: хост получил подтверждение из кэш-памяти, а позже слив кэша отправил данные на накопители. На этом история данных не заканчивается. Накопитель — устройство, которое однажды откажет, и если блок транзакции лежит только на нём, вместе с накопителем пропадёт и транзакция. Поэтому при сливе кэша контроллер пишет на накопители не только сами данные, но и избыточную информацию, по которой их можно восстановить.</p>
+        <p>Как именно устроена эта избыточность, на созвонах обсуждают короткими формулами: «ставим 14+2», «на 8+2 под данные меньше», «ребилд идёт в распределённый резерв». В даташите TATLIN.AFA те же слова занимают строки «Уровни защиты T-RAID» с перечнем от 8+1 до 14+2, «Защита целостности на основе кодов Рида-Соломона (Erasure coding)» и «распределенное резервное пространство… вместо выделенных резервных дисков». Глава объясняет, что стоит за каждой из этих строк и чем выбор схемы оборачивается для банка: сколько ёмкости останется под данные и сколько отказов система переживёт.</p>
+
+        <h2>Что нужно помнить</h2>
+        <div class="recap">
+          <p>Накопитель — устройство, на котором данные физически лежат и сохраняются без питания, а ёмкость — объём данных, который на нём помещается; в десятичных единицах 3,84 ТБ — это 3,84 триллиона байт (<a href="01-storage-basics.html">глава 1</a>). В TATLIN.AFA стоят SSD — накопители на флеш-памяти NAND, у банка их 24 по 3,84 ТБ, всего 92,16 ТБ (<a href="08-drives.html">глава 8</a>). Слив кэша — перенос изменённых данных из кэш-памяти СХД на накопители, после которого данные лежат на энергонезависимом носителе (<a href="13-io-path.html">глава 13</a>).</p>
+        </div>
+
+        <h2>Почему одному накопителю нельзя доверять</h2>
+        <p>Отказы накопителей измеряют годовой долей отказов, AFR (annualized failure rate): AFR 1 % означает, что из 100 накопителей за год в среднем откажет один. Компания Backblaze, которая годами публикует статистику своего парка, насчитала для 3 144 SSD, работающих у неё загрузочными накопителями серверов, AFR 0,90 % за всё время наблюдения (данные на 30 июня 2023 года); для жёстких дисков парка в 2024 году вышло 1,57 %. Это наблюдения одного оператора на его нагрузке, а не паспортное число, но порядок величины они дают. Если перенести 0,90 % на 24 накопителя банка, за год ожидается 24 × 0,009 ≈ 0,22 отказа, то есть примерно один отказ раз в четыре-пять лет.</p>
+        <p>Чем больше накопителей, тем чаще где-то в наборе что-то отказывает. Эту арифметику в 1988 году показали Паттерсон, Гибсон и Кац в статье, с которой началась история RAID: если отказы независимы, среднее время до первого отказа массива равно среднему времени наработки одного диска, делённому на число дисков. В их примере 100 дисков с наработкой 30 000 часов дают массив, который в среднем отказывает через 300 часов, то есть меньше чем через две недели. Вывод авторов прямой: без отказоустойчивости большие массивы дешёвых дисков слишком ненадёжны, и нужны дополнительные диски с избыточной информацией, из которой можно восстановить данные отказавшего.</p>
+        <p>Так появился <strong>RAID</strong> (Redundant Array of Independent Disks) — способ хранить данные на наборе накопителей так, чтобы часть ёмкости занимала избыточная информация, а по ней восстанавливались данные любого отказавшего участника. В статье 1988 года буква I означала inexpensive, «недорогих»; словарь SNIA сегодня расшифровывает её как independent и отмечает, что приёмы RAID применяются не только к дискам. Вариантов раскладки данных несколько, их называют уровнями RAID, и для этой главы важны три: RAID 1, RAID 5 и RAID 6.</p>
+
+        <h2>Зеркало и чётность</h2>
+        <h3>Две одинаковые копии</h3>
+        <p>Самый простой способ не потерять данные — хранить их дважды. <strong>Зеркало</strong> (mirror, RAID 1) — схема, в которой каждый блок данных записан на два или больше независимых накопителя с одинаковым содержимым, поэтому при отказе одного данные читаются с другого. Как резервная копия документа на второй флешке, только копия обновляется при каждой записи автоматически. Цена зеркала видна сразу: из двух накопителей под данные остаётся один, то есть половина ёмкости. В статье 1988 года зеркало названо самым дорогим из рассмотренных вариантов, потому что каждая запись на диск с данными — это ещё и запись на диск-копию.</p>
+
+        <h3>Как работает чётность</h3>
+        <p>Дешевле хранить не копию, а «контрольную сумму» нескольких блоков. <strong>Чётность</strong> (parity) — избыточный блок, вычисленный из нескольких блоков данных так, что по нему и оставшимся блокам можно заново вычислить любой один потерянный. Простейшая чётность считается операцией XOR, «исключающее ИЛИ», бит за битом: в каждой позиции результат равен 1, если единиц в этой позиции нечётное число, и 0, если чётное. Ниже три блока данных по четыре бита и их чётность.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Блок</th><th>Где лежит</th><th>Биты</th></tr></thead>
+            <tbody>
+              <tr><td>D1</td><td>накопитель 1</td><td><code>1010</code></td></tr>
+              <tr><td>D2</td><td>накопитель 2</td><td><code>0110</code></td></tr>
+              <tr><td>D3</td><td>накопитель 3</td><td><code>0011</code></td></tr>
+              <tr><td>P = D1 XOR D2 XOR D3</td><td>накопитель 4</td><td><code>1111</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Проверка по первому биту: в D1, D2, D3 там стоят 1, 0, 0 — одна единица, число нечётное, значит в P единица. Теперь пусть откажет накопитель 2. Контроллер считает XOR всего, что уцелело: D1 XOR D3 = <code>1001</code>, затем <code>1001</code> XOR P = <code>1001</code> XOR <code>1111</code> = <code>0110</code>. Получился в точности потерянный блок D2. Так же восстанавливается любой другой один блок, включая саму чётность: её просто вычисляют заново из данных. Именно так восстановление описано в статье 1988 года: данные отказавшего диска получаются пересчётом чётности по уцелевшим дискам группы.</p>
+
+        <h3>Страйп и уровни RAID 5 и RAID 6</h3>
+        <p>Блоки, связанные одной чётностью, всегда лежат на разных накопителях, иначе один отказ уничтожил бы и данные, и их защиту. <strong>Страйп</strong> (stripe) — набор блоков, по одному на каждый накопитель, на котором лежит страйп, вместе с вычисленными для них блоками чётности; в примере выше страйп — это D1, D2, D3 и P. Данные тома нарезаются на такие страйпы один за другим, и вся ёмкость набора накопителей заполняется ими по кругу.</p>
+        <p>RAID 5 по определению SNIA — раскладка, в которой страйп содержит n блоков данных и один блок чётности на n + 1 накопителях, а блоки чётности чередуются между накопителями. Чередование придумано в той же статье 1988 года: если бы вся чётность жила на одном накопителе, каждая запись обращалась бы к нему, и он стал бы узким местом. RAID 5 переживает отказ одного накопителя без потери данных. RAID 6 добавляет в каждый страйп второй блок чётности, вычисленный другим способом, и переживает отказ любых двух накопителей. Второй блок уже не простой XOR: чтобы по двум избыточным блокам восстанавливались любые два потерянных, нужна более сложная математика. Её общий вид — код Рида — Соломона, который обобщает идею до M блоков чётности (следующий раздел); сама математика за рамками курса.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:14-data-protection-1 -->
+<svg viewBox="0 0 960 428" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="14-data-protection-1-title 14-data-protection-1-desc" id="d-14-data-protection-1-root">
+<title id="14-data-protection-1-title">Страйпы схемы 4+2 на шести накопителях</title>
+<desc id="14-data-protection-1-desc">Каждый страйп состоит из четырёх блоков данных и двух блоков чётности, лежащих на шести разных накопителях; от страйпа к страйпу блоки чётности переходят на другие накопители, поэтому выделенного накопителя под чётность нет.</desc>
+<defs>
+      <style>
+      #d-14-data-protection-1-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-14-data-protection-1-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-14-data-protection-1-root .diagram-container { overflow-x: visible; }</style><marker id="d-14-data-protection-1-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<text x="116.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель 1</text>
+<text x="260.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель 2</text>
+<text x="404.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель 3</text>
+<text x="548.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель 4</text>
+<text x="692.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель 5</text>
+<text x="836.0" y="36" text-anchor="middle" font-family="Geist, sans-serif" font-size="14" font-weight="600" fill="#2d3142">Накопитель 6</text>
+<rect x="32" y="52" width="888" height="92" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="44" y="72" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">СТРАЙП 1 · 4 БЛОКА ДАННЫХ + 2 БЛОКА ЧЁТНОСТИ</text>
+<rect x="32" y="156" width="888" height="92" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="44" y="176" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">СТРАЙП 2 · 4 БЛОКА ДАННЫХ + 2 БЛОКА ЧЁТНОСТИ</text>
+<rect x="32" y="260" width="888" height="92" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="44" y="280" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">СТРАЙП 3 · 4 БЛОКА ДАННЫХ + 2 БЛОКА ЧЁТНОСТИ</text>
+<rect x="52" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="52" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="116.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D1</text>
+<text x="116.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="196" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="196" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="260.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D2</text>
+<text x="260.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="340" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="340" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="404.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D3</text>
+<text x="404.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="484" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="484" y="84" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="548.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D4</text>
+<text x="548.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="628" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="628" y="84" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="692.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">P1</text>
+<text x="692.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="772" y="84" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="772" y="84" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="836.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Q1</text>
+<text x="836.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="52" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="52" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="116.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D5</text>
+<text x="116.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="196" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="196" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="260.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D6</text>
+<text x="260.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="340" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="340" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="404.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D7</text>
+<text x="404.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="484" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="484" y="188" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="548.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">P2</text>
+<text x="548.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="628" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="628" y="188" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="692.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Q2</text>
+<text x="692.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="772" y="188" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="772" y="188" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="836.0" y="210.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D8</text>
+<text x="836.0" y="226.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="52" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="52" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="116.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D9</text>
+<text x="116.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="196" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="196" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="260.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D10</text>
+<text x="260.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="340" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="340" y="292" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="404.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">P3</text>
+<text x="404.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="484" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="484" y="292" width="128" height="48" rx="6" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="548.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Q3</text>
+<text x="548.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЧЁТНОСТЬ</text>
+<rect x="628" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="628" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="692.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D11</text>
+<text x="692.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="772" y="292" width="128" height="48" rx="6" fill="#f5f5f5"/><rect x="772" y="292" width="128" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="836.0" y="314.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">D12</text>
+<text x="836.0" y="330.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="32" y="380" width="16" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="56" y="390" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">D — БЛОК ДАННЫХ</text>
+<rect x="200" y="380" width="16" height="12" rx="2" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1"/>
+<text x="224" y="390" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">P, Q — ДВА БЛОКА ЧЁТНОСТИ, ВЫЧИСЛЕННЫЕ ИЗ ЧЕТЫРЁХ БЛОКОВ ДАННЫХ СВОЕГО СТРАЙПА</text>
+<text x="32" y="412" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Упрощённая схема: размер блоков и порядок их раскладки в TATLIN.AFA здесь условные.</text>
+
+</svg>
+<!-- /DIAGRAM:14-data-protection-1 -->
+          </div>
+          <figcaption>Три страйпа схемы 4+2 на шести накопителях: в каждом четыре блока данных и два блока чётности, и от страйпа к страйпу чётность переходит на другие накопители.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="30,50,892,96"><strong>Страйп 1.</strong> Набор блоков по одному на каждый из шести накопителей: четыре блока данных D1–D4 и два блока чётности P1, Q1. Схема 4+2 — аналог RAID 6 и переживает отказ любых двух накопителей.</li>
+            <li data-box="30,154,892,96"><strong>Страйп 2.</strong> Тот же состав, но чётность сдвинута на накопители 4 и 5. Чередование придумано в статье 1988 года: если бы вся чётность жила на одном накопителе, он стал бы узким местом на каждой записи.</li>
+            <li data-box="30,258,892,96"><strong>Страйп 3.</strong> Чётность сдвинута ещё раз, на накопители 3 и 4. Данные тома нарезаются на страйпы один за другим и заполняют весь набор накопителей по кругу.</li>
+            <li data-box="50,82,132,52"><strong>D1.</strong> Блок данных первого страйпа. Если накопитель 1 откажет, D1 вычисляется заново из уцелевших блоков страйпа, как D2 в примере с XOR.</li>
+            <li data-box="626,82,132,52"><strong>P1.</strong> Первый блок чётности страйпа 1. Простейшая чётность — XOR блоков данных бит за битом; по ней и оставшимся блокам восстанавливается любой один потерянный.</li>
+            <li data-box="770,82,132,52"><strong>Q1.</strong> Второй блок чётности, вычисленный другим способом: простого XOR для двух отказов не хватает. Общий вид этой математики — код Рида — Соломона.</li>
+            <li data-box="482,186,132,52"><strong>P2.</strong> Чётность второго страйпа лежит на накопителе 4, где в первом страйпе были данные D4. Так нагрузка от пересчёта чётности расходится по всем накопителям.</li>
+            <li data-box="626,186,132,52"><strong>Q2.</strong> Второй блок чётности страйпа 2. Вместе с P2 он позволяет восстановить любые два потерянных блока из D5–D8.</li>
+            <li data-box="770,186,132,52"><strong>D8.</strong> Блок данных на накопителе 6, где в первом страйпе лежала чётность Q1. Ни один накопитель не хранит только чётность.</li>
+            <li data-box="338,290,132,52"><strong>P3.</strong> Чётность третьего страйпа. Если контроллер пишет страйп целиком, он вычисляет P3 и Q3 из данных, которые уже держит в кэш-памяти.</li>
+            <li data-box="482,290,132,52"><strong>Q3.</strong> Если меняется только часть страйпа, для пересчёта P3 и Q3 сначала приходится прочитать недостающие блоки — это операции read/modify/write из статьи YADRO о T-RAID.</li>
+          </ul>
+        </figure>
+        <p>Раскладка напрямую связана со сливом кэша из прошлой главы. Если контроллер пишет страйп целиком, он вычисляет чётность из данных, которые уже держит в кэш-памяти, и просто записывает все блоки. Если же меняется только часть страйпа, для пересчёта чётности приходится сначала прочитать недостающие блоки с накопителей. В статье YADRO о T-RAID для TATLIN.UNIFIED это названо операциями read/modify/write («прочитать, изменить, записать»), которых нет, когда запросы выровнены по страйпу, то есть каждая запись покрывает страйпы целиком.</p>
+
+        <h2>Что значит 14+2</h2>
+        <h3>Erasure coding и схема N+M</h3>
+        <p>RAID 5 и RAID 6 — частные случаи более общей идеи. <strong>Erasure coding</strong> — способ защиты, при котором данные делятся на N частей, к ним вычисляется M избыточных частей, и исходные данные восстанавливаются по любым N частям из N + M. Самый распространённый такой код — код Рида — Соломона (Reed–Solomon); им пользуется, например, программный RAID в Linux. Backblaze хранит файлы именно так: делит каждый на 17 частей, добавляет 3 части чётности и собирает файл по любым 17 частям из 20.</p>
+        <p>Отсюда запись, которую слышно на созвонах. <strong>Схема защиты N+M</strong> — описание страйпа, где N — число блоков данных, а M — число избыточных блоков; схема переживает отказ любых M накопителей, на которых лежит страйп. В статье YADRO о T-RAID та же запись дана как k+m, и прямо сказано: k+1 — аналог RAID 5, k+2 — аналог RAID 6, k+3 — аналог тройной чётности, а при k = 1 получается зеркало, например 1+1. Значит, «14+2» читается так: в каждом страйпе 14 блоков данных и 2 избыточных, страйп занимает 16 накопителей и переживает отказ любых двух из них.</p>
+
+        <h3>Доля ёмкости под данные</h3>
+        <p>Из N + M блоков страйпа данные занимают N, поэтому доля ёмкости под данные равна N / (N + M), а остальное уходит на защиту. Для двух схем из даташита расчёт выглядит так:</p>
+        <ul>
+          <li>8+2: 8 / (8 + 2) = 8 / 10 = 0,8, то есть 80 % под данные и 20 % на защиту;</li>
+          <li>14+2: 14 / (14 + 2) = 14 / 16 = 0,875, то есть 87,5 % под данные и 12,5 % на защиту.</li>
+        </ul>
+        <p>Обе схемы переживают два отказа, но длинная 14+2 тратит на защиту на 7,5 процентного пункта меньше. Ради этого в даташите TATLIN.AFA сказано, что схемы T-RAID оптимизированы под новую платформу и «можно выбрать удлиненные схемы защиты до 14 + 2». Для сравнения, зеркало 1+1 даёт те же 50 %, что и схема 8+8.</p>
+
+        <h3>Схемы TATLIN.AFA</h3>
+        <p><strong>T-RAID</strong> — собственная технология защиты данных YADRO в системах TATLIN, построенная на кодах Рида — Соломона; в даташите TATLIN.AFA она описана строкой «Защита целостности на основе кодов Рида-Соломона (Erasure coding)». Схемы, которые можно выбрать, перечислены там же.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Схема</th><th>Переживает отказов</th><th>Под данные, N / (N + M)</th></tr></thead>
+            <tbody>
+              <tr><td>8+1</td><td>1</td><td>88,9 %</td></tr>
+              <tr><td>8+2</td><td>2</td><td>80 %</td></tr>
+              <tr><td>8+3</td><td>3</td><td>72,7 %</td></tr>
+              <tr><td>8+4 … 8+7</td><td>4 … 7</td><td>66,7 … 53,3 %</td></tr>
+              <tr><td>8+8</td><td>8</td><td>50 %</td></tr>
+              <tr><td>10+1</td><td>1</td><td>90,9 %</td></tr>
+              <tr><td>10+2</td><td>2</td><td>83,3 %</td></tr>
+              <tr><td>10+3</td><td>3</td><td>76,9 %</td></tr>
+              <tr><td>14+1</td><td>1</td><td>93,3 %</td></tr>
+              <tr><td>14+2</td><td>2</td><td>87,5 %</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Отсюда и число из рекламных материалов: даташит обещает, что «политики защиты… допускают одновременную потерю до 8 накопителей». Восемь отказов переживает только схема 8+8, которая отдаёт под данные половину ёмкости; у длинных схем 10+M и 14+M запас — от одного до трёх отказов. Выбор схемы — это всегда обмен ёмкости на число переживаемых отказов.</p>
+        <div class="callout warn">
+          <p class="callout-title">⚠️ Частая ошибка</p>
+          <p>Считать, что для схемы 14+2 нужно ровно 16 накопителей. Схема описывает страйп, а не весь набор: в статье YADRO о T-RAID пример 4+1 нарисован на шести дисках с пояснением, что схема не определяет точное количество дисков и на большем их числе тоже работает. Поэтому 14+2 ставится и на все 24 накопителя банка: каждый страйп занимает 16 из них, и разные страйпы ложатся на разные наборы.</p>
+        </div>
+
+        <h2>Сколько ёмкости остаётся под данные</h2>
+        <p>Формула N / (N + M) считает только чётность. Реальной системе нужно место и для себя: для внутренних данных самой СХД и для запаса на восстановление. На слайде 36 презентации YADRO сравнивает три поколения на одном и том же наборе — 24 накопителя по 3,84 ТБ, 92,16 ТБ в сумме — и раскладывает его на «данные», «затраты на защиту» и «служебную емкость».</p>
+        <p>Служебная ёмкость — место, которое система забирает под собственные нужды, а не под данные пользователей. У TATLIN.UNIFIED Gen2 под это отданы «2 служебных диска», и на слайде это 7,68 ТБ, то есть 2 × 3,84 ТБ. У TATLIN.AFA на месте двух служебных дисков на слайде стоит «виртуальный системный пул» — так слайд называет служебное место, которое не занимает отдельных накопителей, — и служебная ёмкость сжимается до 0,30 ТБ. Получается, что в TATLIN.AFA под данные работают все 24 накопителя, а не 22.</p>
+        <figure class="widget" data-kind="bars">
+          <figcaption>Ёмкость под данные на 24 накопителях по 3,84 ТБ: по формуле N / (N + M) и по слайду 36; наведите на строку или выберите её</figcaption>
+          <table>
+            <thead><tr><th>Конфигурация (слайд 36)</th><th>По формуле N / (N + M), ТБ</th><th>Под данные по слайду, ТБ</th></tr></thead>
+            <tbody>
+              <tr data-detail="формула считается по 22 накопителям, потому что два заняты служебными данными"><th scope="row">TATLIN.UNIFIED Gen2, T-RAID 8+2, 2 служебных диска</th><td>67,58</td><td>63,74</td></tr>
+              <tr><th scope="row">TATLIN.AFA, T-RAID 14+2, виртуальный системный пул</th><td>80,64</td><td>76,8</td></tr>
+              <tr><th scope="row">TATLIN.AFA vNext, T-RAID 21+2 (планируется)</th><td>84,15</td><td>80,31</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <p>Значения «по формуле» посчитаны так же, как в прошлом разделе. Для Gen2 это 22 × 3,84 × 8 / 10 = 67,58 ТБ, потому что два накопителя заняты служебными данными; для TATLIN.AFA — 92,16 × 14 / 16 = 80,64 ТБ; для 21+2 — 92,16 × 21 / 23 = 84,15 ТБ. Во всех трёх строках слайд даёт под данные примерно на 3,84 ТБ меньше, то есть на объём одного накопителя: у Gen2 вся эта разница входит в «затраты на защиту», у TATLIN.AFA 0,30 ТБ из неё приходятся на служебную ёмкость. Слайд показывает только три части — данные, затраты на защиту и служебную ёмкость — и не выделяет распределённый резерв отдельной строкой; из чего складывается разница около 3,84 ТБ, на слайде не расшифровано. Итог для пользователя такой: при одинаковой надёжности на два отказа переход с 8+2 и двух служебных дисков на 14+2 и виртуальный системный пул добавляет 76,8 − 63,74 = 13,06 ТБ под данные на том же наборе накопителей. Схема 21+2 на слайде подписана как «TATLIN.AFA в будущем: 80 ТБ +», то есть она пока планируется и в списке даташита её нет.</p>
+
+        <h2>Ребилд и окно риска</h2>
+        <h3>Что происходит после отказа</h3>
+        <p>Схема N+M выдерживает M отказов, но только пока отказы не копятся: после первого отказа в каждом страйпе, который лежал на отказавшем накопителе, не хватает одного блока. Чтобы вернуть запас, система выполняет <strong>ребилд</strong> (rebuild) — пересчёт по чётности всех блоков, которые были на отказавшем накопителе, и запись их на другое место. Словарь SNIA добавляет, что в большинстве массивов ребилд идёт, пока приложения продолжают работать с данными. Как меняется запас у схемы 14+2, показывает схема.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:14-data-protection-3 -->
+<svg viewBox="0 0 960 416" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="14-data-protection-3-title 14-data-protection-3-desc" id="d-14-data-protection-3-root">
+<title id="14-data-protection-3-title">Запас отказов схемы 14+2 во время ребилда</title>
+<desc id="14-data-protection-3-desc">В норме страйп переживает два отказа; после отказа накопителя запас падает до одного, пока идёт ребилд; ещё один отказ оставляет запас ноль, а третий отказ в том же страйпе означает потерю его данных; завершённый ребилд возвращает систему в норму.</desc>
+<defs>
+      <style>
+      #d-14-data-protection-3-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-14-data-protection-3-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-14-data-protection-3-root .diagram-container { overflow-x: visible; }</style><marker id="d-14-data-protection-3-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="296" y="88" width="548" height="124" rx="8" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="308" y="108" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">ОКНО РИСКА</text>
+<path d="M216 148 H318" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-3-arrow)"/>
+<rect x="244.0" y="124" width="48" height="14" fill="#f5f5f5"/>
+<text x="268" y="135" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">ОТКАЗ</text>
+<path d="M520 156 H618" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-3-arrow)"/>
+<rect x="536.0" y="132" width="68" height="14" fill="#f5f5f5"/>
+<text x="570" y="143" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">ЕЩЁ ОТКАЗ</text>
+<path d="M420 124 V68 Q420 60 412 60 H136 Q128 60 128 68 V122" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-3-arrow)"/>
+<rect x="232.0" y="36" width="84" height="14" fill="#f5f5f5"/>
+<text x="274" y="47" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕБИЛД ГОТОВ</text>
+<path d="M680 188 V232 Q680 240 672 240 H108 Q100 240 100 232 V190" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-3-arrow)"/>
+<rect x="358.0" y="250" width="84" height="14" fill="#f5f5f5"/>
+<text x="400" y="261" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕБИЛД ГОТОВ</text>
+<path d="M760 188 V298" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-3-arrow)"/>
+<rect x="778.0" y="236" width="84" height="14" fill="#f5f5f5"/>
+<text x="820" y="247" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">ТРЕТИЙ ОТКАЗ</text>
+<rect x="40" y="124" width="176" height="64" rx="6" fill="#f5f5f5"/><rect x="40" y="124" width="176" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="128.0" y="154.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Норма</text>
+<text x="128.0" y="170.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЗАПАС: 2 ОТКАЗА</text>
+<rect x="320" y="124" width="200" height="64" rx="6" fill="#f5f5f5"/><rect x="320" y="124" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="420.0" y="154.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Ребилд</text>
+<text x="420.0" y="170.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЗАПАС: 1 ОТКАЗ</text>
+<rect x="620" y="124" width="200" height="64" rx="6" fill="#f5f5f5"/><rect x="620" y="124" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="720.0" y="154.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Второй отказ</text>
+<text x="720.0" y="170.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЗАПАС: 0, РЕБИЛД ИДЁТ</text>
+<rect x="620" y="300" width="200" height="64" rx="6" fill="#f5f5f5"/><rect x="620" y="300" width="200" height="64" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="720.0" y="330.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Страйп потерян</text>
+<text x="720.0" y="346.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ПОТЕРЯНО БОЛЬШЕ 2 БЛОКОВ</text>
+<text x="40" y="396" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">Схема 14+2 в общем виде: запас считается для страйпа, который лежал на отказавших накопителях; длительность состояний условная.</text>
+
+</svg>
+<!-- /DIAGRAM:14-data-protection-3 -->
+          </div>
+          <figcaption>Запас отказов страйпа 14+2: отказ открывает окно риска, второй отказ в нём оставляет запас ноль, третий означает потерю данных страйпа, а завершённый ребилд возвращает норму.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="294,86,552,128"><strong>Окно риска.</strong> Время, пока страйп работает с неполным запасом. Ребилд сам нагружает накопители, и по материалу IBM о распределённом RAID это повышает вероятность второго отказа; поэтому скорость ребилда — часть надёжности.</li>
+            <li data-box="38,122,180,68"><strong>Норма.</strong> Все 16 блоков страйпа 14+2 на месте, схема переживёт отказ любых двух накопителей, на которых он лежит.</li>
+            <li data-box="318,122,204,68"><strong>Ребилд.</strong> Система пересчитывает по чётности блоки отказавшего накопителя и пишет их на другое место. По словарю SNIA, в большинстве массивов приложения в это время продолжают работать с данными.</li>
+            <li data-box="618,122,204,68"><strong>Второй отказ.</strong> Запас исчерпан: потеря ещё одного блока уже необратима. В T-RAID фоновый процесс восстановления в такой ситуации переключается на самые уязвимые группы блоков.</li>
+            <li data-box="618,298,204,68"><strong>Страйп потерян.</strong> Блоков не хватает, чтобы собрать данные: схема N+M восстанавливает их только по любым N частям из N + M. Порчу блока, которая иначе обнаружилась бы только при ребилде, заранее ловит фоновая проверка целостности (scrubber).</li>
+            <li data-box="218,120,100,30"><strong>Отказ.</strong> Первый отказ накопителя: в каждом страйпе, который на нём лежал, не хватает одного блока. Для 24 SSD банка при AFR 0,90 % это примерно один отказ раз в четыре-пять лет.</li>
+            <li data-box="522,128,96,30"><strong>Ещё отказ.</strong> Второй отказ до конца ребилда. Чем дольше идёт ребилд, тем больше шансов дойти до этой стрелки.</li>
+            <li data-box="124,32,300,32"><strong>Ребилд готов.</strong> Восстановленные блоки записаны, и страйп снова переживает два отказа. В T-RAID ребилд пересчитывает только реально записанные данные, а не весь объём накопителя.</li>
+            <li data-box="96,232,588,34"><strong>Ребилд готов (из второго отказа).</strong> Даже с нулевым запасом завершённый ребилд возвращает страйп в норму, если третьего отказа не случилось.</li>
+            <li data-box="748,190,118,108"><strong>Третий отказ.</strong> Отказ сверх M = 2 для страйпа 14+2. Восемь одновременных отказов из даташита переживает только схема 8+8.</li>
+          </ul>
+        </figure>
+        <p>Окно риска опасно ещё и тем, что ребилд сам нагружает накопители: он читает уцелевшие блоки каждого затронутого страйпа и пишет пересчитанные, и в материале IBM о распределённом RAID прямо сказано, что эта нагрузка повышает вероятность отказа второго накопителя. Чем короче ребилд, тем меньше времени система проводит в окне риска, поэтому скорость ребилда — такая же часть надёжности, как число блоков чётности.</p>
+
+        <h3>Куда писать восстановленные блоки</h3>
+        <p>Классический ответ — держать в системе резервный накопитель (hot spare): пустой, включённый и готовый принять данные, как только кто-то откажет. Статья 1988 года описывает такие накопители как способ сократить время ремонта: замена подключается электронно, не дожидаясь, пока человек вставит новый накопитель. У этого ответа две слабости, и обе названы в материале IBM. Пока отказов нет, резервный накопитель простаивает и ничего не делает. А при отказе весь ребилд упирается в него одного: все восстановленные блоки пишутся на один накопитель, и ребилд не может закончиться быстрее, чем этот накопитель запишет весь свой объём.</p>
+        <p><strong>Распределённое резервное пространство</strong> — резерв для ребилда, который выделен не отдельным накопителем, а частью ёмкости на каждом накопителе набора. При отказе восстановленные блоки расходятся по резервным участкам всех оставшихся накопителей, и запись делится между ними. По словам IBM, так восстановленные данные копируются быстрее, а избыточность возвращается гораздо раньше. В TATLIN.AFA этот способ записан в даташите строкой «наличие распределенного резервного пространства… вместо выделенных резервных дисков», а в лимитах системы указан наибольший объём резерва — 8 × объём накопителя; для накопителей по 3,84 ТБ этот потолок равен 8 × 3,84 = 30,72 ТБ.</p>
+        <figure class="diagram">
+          <div class="diagram-scroll">
+            <!-- DIAGRAM:14-data-protection-2 -->
+<svg viewBox="0 0 960 384" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="14-data-protection-2-title 14-data-protection-2-desc" id="d-14-data-protection-2-root">
+<title id="14-data-protection-2-title">Ребилд: выделенный и распределённый резерв</title>
+<desc id="14-data-protection-2-desc">Слева при отказе накопителя все восстановленные данные пишутся на один выделенный резервный накопитель, который до отказа простаивал; справа резервное место есть на каждом накопителе, и запись восстановленных данных делится между всеми оставшимися.</desc>
+<defs>
+      <style>
+      #d-14-data-protection-2-root { font-family: 'Geist', system-ui, sans-serif; color: #2d3142; }
+      #d-14-data-protection-2-root .diagram-container { width: 100%; overflow-x: auto; }
+      #d-14-data-protection-2-root .diagram-container { overflow-x: visible; }</style><marker id="d-14-data-protection-2-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="20" y="40" width="444" height="296" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="32" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">ВЫДЕЛЕННЫЙ РЕЗЕРВНЫЙ НАКОПИТЕЛЬ</text>
+<rect x="484" y="40" width="456" height="296" rx="8" fill="#ececec" stroke="#bfc0c0" stroke-width="1"/>
+<text x="496" y="60" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" letter-spacing="1" fill="#4f5d75">РАСПРЕДЕЛЁННОЕ РЕЗЕРВНОЕ ПРОСТРАНСТВО</text>
+<path d="M72 144 V204 Q72 212 80 212 H180 Q188 212 188 220 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-2-arrow)"/>
+<path d="M156 144 V188 Q156 196 164 196 H216 Q224 196 224 204 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-2-arrow)"/>
+<path d="M324 144 V188 Q324 196 316 196 H264 Q256 196 256 204 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-2-arrow)"/>
+<path d="M408 144 V204 Q408 212 400 212 H300 Q292 212 292 220 V246" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#d-14-data-protection-2-arrow)"/>
+<rect x="36" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="36" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="72.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н1</text>
+<text x="72.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="120" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="120" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="156.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н2</text>
+<text x="156.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="204" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="204" y="72" width="72" height="72" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="240.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н3</text>
+<text x="240.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ОТКАЗ</text>
+<rect x="288" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="288" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="324.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н4</text>
+<text x="324.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="372" y="72" width="72" height="72" rx="6" fill="#f5f5f5"/><rect x="372" y="72" width="72" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="408.0" y="106.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н5</text>
+<text x="408.0" y="122.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="156" y="248" width="168" height="56" rx="6" fill="#f5f5f5"/><rect x="156" y="248" width="168" height="56" rx="6" fill="#fdeee6" stroke="#eb6c36" stroke-width="1"/>
+<text x="240.0" y="274.0" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Резервный</text>
+<text x="240.0" y="290.0" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДО ОТКАЗА ПРОСТАИВАЕТ</text>
+<text x="36" y="324" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ВСЯ ЗАПИСЬ ВОССТАНОВЛЕНИЯ — НА ОДИН НАКОПИТЕЛЬ</text>
+<rect x="500" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="500" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="530.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н1</text>
+<text x="530.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="506" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="530.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="572" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="572" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="602.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н2</text>
+<text x="602.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="578" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="602.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="644" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="644" y="72" width="60" height="216" rx="6" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="674.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н3</text>
+<text x="674.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ОТКАЗ</text>
+<rect x="650" y="216" width="48" height="64" rx="4" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="674.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="716" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="716" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="746.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н4</text>
+<text x="746.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="722" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="746.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="788" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="788" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="818.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н5</text>
+<text x="818.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="794" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="818.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕЗЕРВ</text>
+<rect x="860" y="72" width="60" height="216" rx="6" fill="#f5f5f5"/><rect x="860" y="72" width="60" height="216" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="890.0" y="100" text-anchor="middle" font-family="Geist, sans-serif" font-size="15" font-weight="600" fill="#2d3142">Н6</text>
+<text x="890.0" y="120" text-anchor="middle" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ДАННЫЕ</text>
+<rect x="866" y="216" width="48" height="64" rx="4" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="890.0" y="252" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10.5" fill="#4f5d75">РЕЗЕРВ</text>
+<text x="500" y="324" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЗАПИСЬ ДЕЛИТСЯ МЕЖДУ ПЯТЬЮ ОСТАВШИМИСЯ НАКОПИТЕЛЯМИ</text>
+<rect x="500" y="356" width="16" height="12" rx="2" fill="#dfe3ea" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="524" y="366" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">ЗАЛИТЫЙ РЕЗЕРВ — СЮДА ПИШУТСЯ ВОССТАНОВЛЕННЫЕ БЛОКИ</text>
+<text x="20" y="366" text-anchor="start" font-family="Geist Mono, monospace" font-size="11.5" fill="#4f5d75">СТРЕЛКИ — ПЕРЕСЧЁТ И ЗАПИСЬ НА РЕЗЕРВНЫЙ</text>
+
+</svg>
+<!-- /DIAGRAM:14-data-protection-2 -->
+          </div>
+          <figcaption>Слева весь ребилд пишется на один резервный накопитель, который до отказа простаивал; справа резервное место есть на каждом накопителе, и запись восстановленных блоков делится между всеми оставшимися.</figcaption>
+          <ul class="diagram-notes">
+            <li data-box="18,38,448,300"><strong>Выделенный резервный накопитель.</strong> Классический hot spare: пустой включённый накопитель ждёт отказа. Статья 1988 года предлагала его, чтобы замена подключалась электронно, без человека.</li>
+            <li data-box="482,38,460,300"><strong>Распределённое резервное пространство.</strong> Резерв — часть ёмкости на каждом накопителе набора. По словам IBM, восстановленные данные так копируются быстрее, а избыточность возвращается гораздо раньше.</li>
+            <li data-box="34,70,76,76"><strong>Н1 (слева).</strong> Уцелевший накопитель: при ребилде с него читают блоки затронутых страйпов, чтобы пересчитать потерянные по чётности.</li>
+            <li data-box="202,70,76,76"><strong>Н3 (слева) — отказ.</strong> Всё, что на нём лежало, приходится вычислять заново из уцелевших блоков каждого страйпа.</li>
+            <li data-box="62,146,356,100"><strong>Пересчёт и запись.</strong> Блоки уцелевших накопителей читаются, потерянные пересчитываются по чётности, и все результаты пишутся на один резервный.</li>
+            <li data-box="154,246,172,60"><strong>Резервный.</strong> Узкое место выделенного резерва: ребилд не закончится быстрее, чем этот накопитель запишет весь свой объём. До отказа он простаивает.</li>
+            <li data-box="498,70,64,220"><strong>Н1 (справа).</strong> Обычный рабочий накопитель: верхняя часть хранит данные, нижняя отведена под резерв.</li>
+            <li data-box="504,214,52,68"><strong>Резерв Н1.</strong> Сюда пишется доля восстановленных блоков. В TATLIN.AFA наибольший объём всего резерва — 8 × объём накопителя, для дисков по 3,84 ТБ это 30,72 ТБ.</li>
+            <li data-box="642,70,64,220"><strong>Н3 (справа) — отказ.</strong> Его блоки восстанавливаются в резервные участки пяти оставшихся накопителей, и запись делится между ними.</li>
+            <li data-box="864,214,52,68"><strong>Резерв Н6.</strong> Ещё одна доля записи восстановления. В статье о T-RAID spare-пространство распределено по всем дискам, «чтобы избежать нехватки пропускной способности отдельных дисков».</li>
+          </ul>
+        </figure>
+
+        <h3>Как это устроено в T-RAID</h3>
+        <p>Подробности T-RAID YADRO раскрыла в статье на Хабре на примере TATLIN.UNIFIED и TATLIN.ARCHIVE (другой системы линейки TATLIN); для TATLIN.AFA даташит говорит только, что схемы оптимизированы под новую платформу. В статье spare-пространство используется вместо spare-дисков и распределено по всем дискам, «чтобы избежать нехватки пропускной способности отдельных дисков». Ребилд в T-RAID пересчитывает только реально записанные данные, а не весь объём накопителя, и распределяет нагрузку на несколько дисков. Если во время ребилда отказывают новые диски, фоновый процесс восстановления переключается на самые уязвимые группы блоков и так сокращает окно уязвимости.</p>
+        <p>Последняя строка даташита о защите — «Проверка целостности данных в фоновом режиме». Она закрывает другую угрозу: блок может испортиться незаметно и обнаружиться только при чтении, например во время ребилда, когда запаса уже нет. В статье о T-RAID аналогичный фоновый процесс называется scrubber: он проверяет, что данные в группах блоков читаются нормально, и так ловит скрытую порчу (stealth data corruption) раньше, чем блок понадобится для ребилда.</p>
+
+        <h2>Защита в карточке инсталляции</h2>
+        <p>В карточке инсталляции банка (в последний раз она обновлялась в <a href="13-io-path.html">главе 13</a>, где появился путь записи) появилась строка о защите данных:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Значение</th><th>Что это даёт банку</th></tr></thead>
+            <tbody>
+              <tr><td>Защита данных</td><td>T-RAID 14+2 на 24 накопителях, распределённый резерв</td><td>Переживает одновременный отказ любых двух накопителей без потери данных; по примеру YADRO на 24 × 3,84 ТБ под данные остаётся 76,8 ТБ при потребности банка 20 ТБ; ребилд пишет во все оставшиеся накопители сразу и не ждёт замены</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Почему не 8+8, раз она переживает восемь отказов? Если перенести на банк статистику Backblaze по загрузочным SSD, ожидается примерно один отказ в четыре-пять лет, а 14+2 после него всё ещё держит один, пока идёт ребилд. Схема 8+8 отдала бы под данные половину ёмкости, около 46 ТБ из 92,16 ТБ, и оплачивала бы этой половиной защиту от событий, которые при таком темпе отказов почти не случаются. Схемы до 14+2 презентация и называет для TATLIN.AFA «оптимальными схемами резервирования»: они держат два отказа и отдают под данные больше всего ёмкости.</p>
+
+        <h2>Итоги главы</h2>
+        <p>Защита данных в СХД стоит на одной идее: часть ёмкости отдаётся под избыточные блоки, и по ним заново вычисляются данные отказавшего накопителя. Зеркало хранит полную копию и тратит половину ёмкости; чётность хранит XOR нескольких блоков и восстанавливает любой один из них; erasure coding на кодах Рида — Соломона обобщает это до M избыточных блоков на N блоков данных. Запись «14+2» теперь читается сама: 14 блоков данных и 2 избыточных в каждом страйпе, переживает два отказа, под данные 14 / 16 = 87,5 %. Пример со слайда 36 показывает, откуда у TATLIN.AFA 76,8 ТБ на 24 накопителях по 3,84 ТБ против 63,74 ТБ у TATLIN.UNIFIED Gen2: длиннее схема и нет двух служебных дисков.</p>
+        <p>Схема определяет, сколько отказов система переживёт одновременно, а ребилд — как быстро она возвращает себе этот запас. Пока ребилд идёт, данные защищены слабее, поэтому его скорость — часть надёжности. Распределённое резервное пространство ускоряет ребилд тем, что пишет восстановленные блоки на все накопители сразу, а не на один резервный, и при этом резерв не простаивает отдельным накопителем. Фоновая проверка целостности заранее находит испорченные блоки, чтобы ребилд не наткнулся на них в самый неудобный момент.</p>
+
+        <h2>Что дальше</h2>
+        <p class="bridge">У банка теперь есть 24 накопителя под защитой T-RAID 14+2 и около 76,8 ТБ под данные, а базе нужен том на 20 ТБ. Остаётся вопрос, как из общей защищённой ёмкости нарезаются тома: занимает ли том все свои 20 ТБ сразу или только то, что в него реально записано, и где система помнит, в каком страйпе лежит каждый блок тома. Об этом следующая глава.</p>
+
+        <h2>Источники</h2>
+        <ul>
+          <li><a href="https://static.merlion.ru/data/vendor/yadro/YADRO_TATLIN_AFA_DS_RUS.pdf">Даташит TATLIN.AFA v3.8</a> — с. 1: удлинённые схемы до 14+2, «одновременную потерю до 8 накопителей»; с. 2: уровни защиты T-RAID; с. 3: максимальный объём резервного пространства 8 × объём накопителя; с. 4: распределённое резервное пространство вместо выделенных резервных дисков; с. 5: коды Рида — Соломона (Erasure coding), политики избыточности, фоновая проверка целостности.</li>
+          <li><a href="https://yadro.com/ru/tatlin/afa/">Презентация TATLIN.AFA</a> — слайд 15: «оптимальные схемы резервирования накопителей до 14+2»; слайд 35: «длинные» цепочки T-RAID, виртуальный системный пул; слайд 36: пример 24 × 3,84 ТБ — 63,74 / 76,8 / 80,31 ТБ, служебная ёмкость 7,68 и 0,30 ТБ.</li>
+          <li><a href="https://habr.com/ru/companies/yadro/articles/885320/">В. Пачков, «Как устроен T-RAID — RAID-массив в СХД TATLIN», Хабр, 25.02.2025</a> — запись k+m, k+1 и k+2 как аналоги RAID 5 и RAID 6, зеркала при k = 1, стрип и страйп, read/modify/write, схема 4+1 на шести дисках, ребилд только реальных данных, spare-пространство вместо spare-дисков, приоритет уязвимых групп, scrubber; описаны TATLIN.UNIFIED и TATLIN.ARCHIVE.</li>
+          <li><a href="https://www.andrew.cmu.edu/user/gaurij/18-847F-Readings/raid_storage.pdf">D. Patterson, G. Gibson, R. Katz, «A Case for Redundant Arrays of Inexpensive Disks (RAID)», SIGMOD 1988</a> — раздел 5: MTTF массива = MTTF диска / число дисков, пример 100 дисков и 300 часов; раздел 6: hot standby spares и время ремонта; раздел 7: зеркало; раздел 9: восстановление по чётности; раздел 11: RAID 5 с распределённой чётностью (технический отчёт: <a href="https://www2.eecs.berkeley.edu/Pubs/TechRpts/1987/5853.html">UCB/CSD-87-391</a>).</li>
+          <li><a href="https://web.archive.org/web/20260910111054/https://www.snia.org/sites/default/files/dictionary/SNIADictionary.pdf">SNIA Dictionary</a> — определения RAID (Redundant Array of Independent Devices), RAID 1, RAID 5, RAID 6, mirroring, stripe, erasure coding, rebuild, hot spare.</li>
+          <li><a href="https://www.backblaze.com/blog/ssd-edition-2023-mid-year-drive-stats-review/">Backblaze, SSD Edition: 2023 Mid-Year Drive Stats Review</a> — AFR 0,90 % за всё время для 3 144 загрузочных SSD.</li>
+          <li><a href="https://www.backblaze.com/blog/backblaze-drive-stats-for-2024/">Backblaze Drive Stats for 2024</a> — определение AFR через пример «1 % — один из 100 за год», AFR жёстких дисков 1,57 % за 2024 год.</li>
+          <li><a href="https://www.backblaze.com/blog/reed-solomon/">Backblaze, Reed-Solomon (статья в блоге)</a> — 17 частей данных и 3 части чётности, восстановление по любым 17 из 20, Reed–Solomon в RAID ядра Linux.</li>
+          <li><a href="https://community.ibm.com/community/user/blogs/archive-user/2016/12/09/ibm-spectrum-virtualize-v76-introducing-advanced-raid-technology-ibm-distributed-raid">IBM, Introducing IBM Distributed RAID (Spectrum Virtualize 7.6)</a> — простой hot spare, ребилд ограничен записью целого диска, rebuild areas на всех накопителях, более быстрое восстановление избыточности, рост вероятности второго отказа под нагрузкой ребилда.</li>
+        </ul>
+
+        <div id="lesson-footer"></div>
+      </article>
+    </main>
+  </div>
+
+  <script src="assets/course-data.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+  <script src="assets/course.js"></script>
+</body>
+</html>

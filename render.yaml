@@ -78,3 +78,25 @@ services:
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
+
+  # Not a series guide: a /course site copied from ../claude-code-study-sessions
+  # (see CLAUDE.md, "Foreign sites"). Same deploy shape, none of the series law.
+  - type: web
+    name: storage-tatlin-guide
+    runtime: static
+    rootDir: storage-tatlin-afa
+    buildCommand: ""
+    staticPublishPath: .
+    buildFilter:
+      paths:
+        - storage-tatlin-afa/**
+    headers:
+      - path: /*.html
+        name: Cache-Control
+        value: public, max-age=300
+      - path: /*
+        name: Cache-Control
+        value: public, max-age=3600
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
